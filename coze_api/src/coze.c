@@ -10,13 +10,11 @@ static coze_error_t parse_response_code(cJSON *json, char **msg, int *code);
 
 void coze_free_response(coze_response_t *resp);
 
-void coze_free_bot(coze_bot_t *bot);
 
 void coze_free_conversation(coze_conversation_t *conversation);
 
 void coze_free_message(coze_message_t *message);
 
-void coze_free_chat(coze_chat_t *chat);
 
 void coze_free_file(coze_file_t *file);
 
@@ -649,467 +647,6 @@ void coze_free_workspaces_list_response(coze_workspaces_list_response_t *resp) {
 }
 
 
-coze_error_t coze_bots_create(const coze_bots_create_request_t *req,
-                              coze_bots_create_response_t *resp) {
-    if (!req || !resp || !req->api_token) {
-        return COZE_ERROR_INVALID_PARAM;
-    }
-
-    struct MemoryStruct chunk = {0};
-    chunk.memory = malloc(1);
-    chunk.size = 0;
-
-    // 构建完整的 URL
-    const char *path = "/v1/bot/create";
-
-
-    cJSON *body = cJSON_CreateObject();
-    if (req->space_id) {
-        cJSON_AddStringToObject(body, "space_id", req->space_id);
-    }
-    if (req->name) {
-        cJSON_AddStringToObject(body, "name", req->name);
-    }
-    if (req->description) {
-        cJSON_AddStringToObject(body, "description", req->description);
-    }
-    if (req->icon_file_id) {
-        cJSON_AddStringToObject(body, "icon_file_id", req->icon_file_id);
-    }
-    cJSON *prompt_info = cJSON_CreateObject();
-    if (req->prompt_info) {
-        if (req->prompt_info->prompt) {
-            cJSON_AddStringToObject(prompt_info, "prompt", req->prompt_info->prompt);
-        }
-        cJSON_AddItemToObject(body, "prompt_info", prompt_info);
-    }
-    cJSON *onboarding_info = cJSON_CreateObject();
-    if (req->onboarding_info) {
-        if (req->onboarding_info->prologue) {
-            cJSON_AddStringToObject(onboarding_info, "prologue", req->onboarding_info->prologue);
-        }
-        if (req->onboarding_info->suggested_questions) {
-            cJSON *suggested_questions = cJSON_CreateArray();
-            for (int i = 0; i < req->onboarding_info->suggested_questions_count; i++) {
-                cJSON *question = cJSON_CreateString(req->onboarding_info->suggested_questions[i]);
-                cJSON_AddItemToArray(suggested_questions, question);
-            }
-            cJSON_AddItemToObject(onboarding_info, "suggested_questions", suggested_questions);
-        }
-        cJSON_AddItemToObject(body, "onboarding_info", onboarding_info);
-    }
-    char *json_body = cJSON_PrintUnformatted(body);
-    cJSON_Delete(body);
-    cJSON_Delete(prompt_info);
-    cJSON_Delete(onboarding_info);
-
-    coze_response_t coze_response = {0};
-    coze_error_t err = make_http_request(req->api_base, req->api_token, path, "POST", json_body, &chunk,
-                                         &coze_response);
-    resp->response = coze_response;
-
-    if (err != COZE_OK) {
-        free(chunk.memory);
-        return err;
-    }
-
-    cJSON *json = cJSON_Parse(chunk.memory);
-    if (!json) {
-        free(chunk.memory);
-        return COZE_ERROR_API;
-    }
-
-    char *tmp_msg = NULL;
-    err = parse_response_code(json, &tmp_msg, NULL);
-    resp->msg = tmp_msg;
-    if (err != COZE_OK) {
-        cJSON_Delete(json);
-        free(chunk.memory);
-        return err;
-    }
-
-    // 提取数据
-    cJSON *data = cJSON_GetObjectItem(json, "data");
-    coze_bot_t bot_info = {0};
-    if (data) {
-        cJSON *bot_id = cJSON_GetObjectItem(data, "bot_id");
-
-
-        bot_info.bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
-    }
-    resp->data = bot_info;
-
-    cJSON_Delete(json);
-    free(chunk.memory);
-
-    return COZE_OK;
-}
-
-void coze_free_bots_create_response(coze_bots_create_response_t *resp) {
-    if (!resp) {
-        return;
-    }
-    free((void *) resp->msg);
-    coze_free_response(&resp->response);
-    coze_free_bot(&resp->data);
-}
-
-
-coze_error_t coze_bots_update(const coze_bots_update_request_t *req,
-                              coze_bots_update_response_t *resp) {
-    if (!req || !resp || !req->api_token) {
-        return COZE_ERROR_INVALID_PARAM;
-    }
-
-    struct MemoryStruct chunk = {0};
-    chunk.memory = malloc(1);
-    chunk.size = 0;
-
-    // 构建完整的 URL
-    const char *path = "/v1/bot/update";
-
-
-    cJSON *body = cJSON_CreateObject();
-    if (req->bot_id) {
-        cJSON_AddStringToObject(body, "bot_id", req->bot_id);
-    }
-    if (req->name) {
-        cJSON_AddStringToObject(body, "name", req->name);
-    }
-    if (req->description) {
-        cJSON_AddStringToObject(body, "description", req->description);
-    }
-    if (req->icon_file_id) {
-        cJSON_AddStringToObject(body, "icon_file_id", req->icon_file_id);
-    }
-    if (req->prompt_info) {
-        cJSON *prompt_info = cJSON_CreateObject();
-        if (req->prompt_info->prompt) {
-            cJSON_AddStringToObject(prompt_info, "prompt", req->prompt_info->prompt);
-        }
-        cJSON_AddItemToObject(body, "prompt_info", prompt_info);
-    }
-    if (req->onboarding_info) {
-        cJSON *onboarding_info = cJSON_CreateObject();
-        if (req->onboarding_info->prologue) {
-            cJSON_AddStringToObject(onboarding_info, "prologue", req->onboarding_info->prologue);
-        }
-        if (req->onboarding_info->suggested_questions) {
-            cJSON *suggested_questions = cJSON_CreateArray();
-            for (int i = 0; i < req->onboarding_info->suggested_questions_count; i++) {
-                cJSON *question = cJSON_CreateString(req->onboarding_info->suggested_questions[i]);
-                cJSON_AddItemToArray(suggested_questions, question);
-            }
-            cJSON_AddItemToObject(onboarding_info, "suggested_questions", suggested_questions);
-        }
-        cJSON_AddItemToObject(body, "onboarding_info", onboarding_info);
-    }
-    char *json_body = cJSON_PrintUnformatted(body);
-    cJSON_Delete(body);
-
-    coze_response_t coze_response = {0};
-    coze_error_t err = make_http_request(req->api_base, req->api_token, path, "POST", json_body, &chunk,
-                                         &coze_response);
-    resp->response = coze_response;
-
-    if (err != COZE_OK) {
-        free(chunk.memory);
-        return err;
-    }
-
-    cJSON *json = cJSON_Parse(chunk.memory);
-    if (!json) {
-        free(chunk.memory);
-        return COZE_ERROR_API;
-    }
-
-    char *tmp_msg = NULL;
-    err = parse_response_code(json, &tmp_msg, NULL);
-    resp->msg = tmp_msg;
-    if (err != COZE_OK) {
-        cJSON_Delete(json);
-        free(chunk.memory);
-        return err;
-    }
-
-
-    cJSON_Delete(json);
-    free(chunk.memory);
-
-    return COZE_OK;
-}
-
-void coze_free_bots_update_response(coze_bots_update_response_t *resp) {
-    if (!resp) {
-        return;
-    }
-    free((void *) resp->msg);
-    coze_free_response(&resp->response);
-}
-
-coze_error_t coze_bots_publish(const coze_bots_publish_request_t *req,
-                               coze_bots_publish_response_t *resp) {
-    if (!req || !resp || !req->api_token) {
-        return COZE_ERROR_INVALID_PARAM;
-    }
-
-    struct MemoryStruct chunk = {0};
-    chunk.memory = malloc(1);
-    chunk.size = 0;
-
-    // 构建完整的 URL
-    const char *path = "/v1/bot/publish";
-
-    cJSON *body = cJSON_CreateObject();
-    if (req->bot_id) {
-        cJSON_AddStringToObject(body, "bot_id", req->bot_id);
-    }
-    cJSON *connector_ids = cJSON_CreateArray();
-    if (req->connector_ids && req->connector_ids_count > 0) {
-        for (int i = 0; i < req->connector_ids_count; i++) {
-            cJSON *connector_id = cJSON_CreateString(req->connector_ids[i]);
-            cJSON_AddItemToArray(connector_ids, connector_id);
-        }
-        cJSON_AddItemToObject(body, "connector_ids", connector_ids);
-    }
-    char *json_body = cJSON_PrintUnformatted(body);
-    cJSON_Delete(body);
-
-    coze_response_t coze_response = {0};
-    coze_error_t err = make_http_request(req->api_base, req->api_token, path, "POST", json_body, &chunk,
-                                         &coze_response);
-    resp->response = coze_response;
-
-    if (err != COZE_OK) {
-        free(chunk.memory);
-        return err;
-    }
-
-    cJSON *json = cJSON_Parse(chunk.memory);
-    if (!json) {
-        free(chunk.memory);
-        return COZE_ERROR_API;
-    }
-
-    char *tmp_msg = NULL;
-    err = parse_response_code(json, &tmp_msg, NULL);
-    resp->msg = tmp_msg;
-    if (err != COZE_OK) {
-        cJSON_Delete(json);
-        free(chunk.memory);
-        return err;
-    }
-
-
-    // 提取数据
-    cJSON *data = cJSON_GetObjectItem(json, "data");
-    coze_bot_t bot_info = {0};
-    if (data) {
-        cJSON *bot_id = cJSON_GetObjectItem(data, "bot_id");
-        cJSON *version = cJSON_GetObjectItem(data, "version");
-
-
-        bot_info.bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
-        bot_info.version = version ? strdup(version->valuestring) : NULL;
-    }
-    resp->data = bot_info;
-
-
-    cJSON_Delete(json);
-    free(chunk.memory);
-
-    return COZE_OK;
-}
-
-void coze_free_bots_publish_response(coze_bots_publish_response_t *resp) {
-    if (!resp) {
-        return;
-    }
-    free((void *) resp->msg);
-    coze_free_response(&resp->response);
-    coze_free_bot(&resp->data);
-}
-
-
-coze_error_t coze_bots_list(const coze_bots_list_request_t *req,
-                            coze_bots_list_response_t *resp) {
-    if (!req || !resp || !req->api_token) {
-        return COZE_ERROR_INVALID_PARAM;
-    }
-
-    struct MemoryStruct chunk = {0};
-    chunk.memory = malloc(1);
-    chunk.size = 0;
-
-    char path[512];
-    snprintf(path, sizeof(path),
-             "/v1/space/published_bots_list?space_id=%s&page_index=%d&page_size=%d",
-             req->space_id, req->page_num, req->page_size);
-
-    coze_response_t coze_response = {0};
-    coze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &chunk, &coze_response);
-    resp->response = coze_response;
-
-    if (err != COZE_OK) {
-        free(chunk.memory);
-        return err;
-    }
-
-    cJSON *json = cJSON_Parse(chunk.memory);
-    if (!json) {
-        free(chunk.memory);
-        return COZE_ERROR_API;
-    }
-
-    char *tmp_msg = NULL;
-    err = parse_response_code(json, &tmp_msg, &resp->code);
-    resp->msg = tmp_msg;
-    if (err != COZE_OK) {
-        cJSON_Delete(json);
-        free(chunk.memory);
-        return err;
-    }
-
-    // 解析数据
-    cJSON *data = cJSON_GetObjectItem(json, "data");
-    coze_bots_list_data_t coze_bots_list_data = {0};
-    if (data) {
-        cJSON *total = cJSON_GetObjectItem(data, "total");
-        if (total) {
-            coze_bots_list_data.total = total->valueint;
-        }
-
-        cJSON *space_bots = cJSON_GetObjectItem(data, "space_bots");
-        if (space_bots) {
-            int space_bot_count = cJSON_GetArraySize(space_bots);
-            coze_bots_list_data.space_bot_count = space_bot_count;
-            coze_bots_list_data.space_bots = calloc(space_bot_count, sizeof(coze_simple_bot_t));
-
-            for (int i = 0; i < space_bot_count; i++) {
-                cJSON *space_bot = cJSON_GetArrayItem(space_bots, i);
-                if (space_bot) {
-                    cJSON *bot_id = cJSON_GetObjectItem(space_bot, "bot_id");
-                    cJSON *bot_name = cJSON_GetObjectItem(space_bot, "bot_name");
-                    cJSON *description = cJSON_GetObjectItem(space_bot, "description");
-                    cJSON *icon_url = cJSON_GetObjectItem(space_bot, "icon_url");
-                    cJSON *publish_time = cJSON_GetObjectItem(space_bot, "publish_time");
-
-                    coze_bots_list_data.space_bots[i].bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
-                    coze_bots_list_data.space_bots[i].bot_name = bot_name ? strdup(bot_name->valuestring) : NULL;
-                    coze_bots_list_data.space_bots[i].description = description
-                                                                        ? strdup(description->valuestring)
-                                                                        : NULL;
-                    coze_bots_list_data.space_bots[i].icon_url = icon_url ? strdup(icon_url->valuestring) : NULL;
-                    coze_bots_list_data.space_bots[i].publish_time = publish_time
-                                                                         ? strdup(publish_time->valuestring)
-                                                                         : NULL;
-                }
-            }
-        }
-    }
-    resp->data = coze_bots_list_data;
-
-    cJSON_Delete(json);
-    free(chunk.memory);
-
-    return COZE_OK;
-}
-
-void coze_free_bots_list_response(coze_bots_list_response_t *resp) {
-    if (!resp) {
-        return;
-    }
-    free((void *) resp->msg);
-    if (resp->data.space_bots) {
-        for (int i = 0; i < resp->data.space_bot_count; i++) {
-            free((void *) resp->data.space_bots[i].bot_id);
-            free((void *) resp->data.space_bots[i].bot_name);
-            free((void *) resp->data.space_bots[i].description);
-            free((void *) resp->data.space_bots[i].icon_url);
-            free((void *) resp->data.space_bots[i].publish_time);
-        }
-    }
-    coze_free_response(&resp->response);
-}
-
-coze_error_t coze_bots_retrieve(const coze_bots_retrieve_request_t *req,
-                                coze_bots_retrieve_response_t *resp) {
-    if (!req || !resp || !req->api_token || !req->bot_id) {
-        return COZE_ERROR_INVALID_PARAM;
-    }
-
-    struct MemoryStruct chunk = {0};
-    chunk.memory = malloc(1);
-    chunk.size = 0;
-
-    // 构建完整的 URL
-    char path[512];
-    snprintf(path, sizeof(path), "/v1/bot/get_online_info?bot_id=%s", req->bot_id);
-
-    coze_response_t coze_response = {0};
-    coze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &chunk, &coze_response);
-    resp->response = coze_response;
-
-    if (err != COZE_OK) {
-        free(chunk.memory);
-        return err;
-    }
-
-    cJSON *json = cJSON_Parse(chunk.memory);
-    if (!json) {
-        free(chunk.memory);
-        return COZE_ERROR_API;
-    }
-
-    char *tmp_msg = NULL;
-    err = parse_response_code(json, &tmp_msg, NULL);
-    resp->msg = tmp_msg;
-    if (err != COZE_OK) {
-        cJSON_Delete(json);
-        free(chunk.memory);
-        return err;
-    }
-
-    // 提取数据
-    cJSON *data = cJSON_GetObjectItem(json, "data");
-    coze_bot_t bot_info = {0};
-    if (data) {
-        cJSON *bot_id = cJSON_GetObjectItem(data, "bot_id");
-        cJSON *name = cJSON_GetObjectItem(data, "name");
-        cJSON *description = cJSON_GetObjectItem(data, "description");
-        cJSON *icon_url = cJSON_GetObjectItem(data, "icon_url");
-        cJSON *create_time = cJSON_GetObjectItem(data, "create_time");
-        cJSON *update_time = cJSON_GetObjectItem(data, "update_time");
-        cJSON *version = cJSON_GetObjectItem(data, "version");
-
-        bot_info.bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
-        bot_info.name = name ? strdup(name->valuestring) : NULL;
-        bot_info.description = description ? strdup(description->valuestring) : NULL;
-        bot_info.icon_url = icon_url ? strdup(icon_url->valuestring) : NULL;
-        bot_info.create_time = create_time ? create_time->valueint : 0;
-        bot_info.update_time = update_time ? update_time->valueint : 0;
-        bot_info.version = version ? strdup(version->valuestring) : NULL;
-    }
-    resp->data = bot_info;
-
-    cJSON_Delete(json);
-    free(chunk.memory);
-
-    return COZE_OK;
-}
-
-void coze_free_bots_retrieve_response(coze_bots_retrieve_response_t *resp) {
-    if (!resp) {
-        return;
-    }
-    if (resp->msg) {
-        free((void *) resp->msg);
-    }
-    coze_free_bot(&resp->data);
-    coze_free_response(&resp->response);
-}
-
-
 coze_error_t coze_conversations_create(const coze_conversations_create_request_t *req,
                                        coze_conversations_create_response_t *resp) {
     if (!req || !resp || !req->api_token) {
@@ -1124,9 +661,6 @@ coze_error_t coze_conversations_create(const coze_conversations_create_request_t
 
     // 构建请求体
     cJSON *body = cJSON_CreateObject();
-    if (req->bot_id) {
-        cJSON_AddStringToObject(body, "bot_id", req->bot_id);
-    }
     if (req->messages) {
         cJSON *messages = cJSON_CreateArray();
         for (int i = 0; i < req->message_count; i++) {
@@ -1350,7 +884,6 @@ coze_error_t coze_conversations_messages_create(const coze_conversations_message
     if (data) {
         cJSON *id = cJSON_GetObjectItem(data, "id");
         cJSON *conversation_id = cJSON_GetObjectItem(data, "conversation_id");
-        cJSON *bot_id = cJSON_GetObjectItem(data, "bot_id");
         cJSON *chat_id = cJSON_GetObjectItem(data, "chat_id");
         cJSON *role = cJSON_GetObjectItem(data, "role");
         cJSON *content = cJSON_GetObjectItem(data, "content");
@@ -1364,9 +897,6 @@ coze_error_t coze_conversations_messages_create(const coze_conversations_message
         }
         if (conversation_id) {
             message_data.conversation_id = conversation_id ? strdup(conversation_id->valuestring) : NULL;
-        }
-        if (bot_id) {
-            message_data.bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
         }
         if (chat_id) {
             message_data.chat_id = chat_id ? strdup(chat_id->valuestring) : NULL;
@@ -1492,7 +1022,6 @@ coze_error_t coze_conversations_messages_list(const coze_conversations_messages_
             if (message) {
                 cJSON *id = cJSON_GetObjectItem(message, "id");
                 cJSON *conversation_id = cJSON_GetObjectItem(message, "conversation_id");
-                cJSON *bot_id = cJSON_GetObjectItem(message, "bot_id");
                 cJSON *chat_id = cJSON_GetObjectItem(message, "chat_id");
                 cJSON *role = cJSON_GetObjectItem(message, "role");
                 cJSON *content = cJSON_GetObjectItem(message, "content");
@@ -1505,7 +1034,6 @@ coze_error_t coze_conversations_messages_list(const coze_conversations_messages_
                 messages_data.messages[i].conversation_id = conversation_id
                                                                 ? strdup(conversation_id->valuestring)
                                                                 : NULL;
-                messages_data.messages[i].bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
                 messages_data.messages[i].chat_id = chat_id ? strdup(chat_id->valuestring) : NULL;
                 messages_data.messages[i].role = role ? strdup(role->valuestring) : NULL;
                 messages_data.messages[i].content = content ? strdup(content->valuestring) : NULL;
@@ -1586,7 +1114,6 @@ coze_error_t coze_conversations_messages_retrieve(const coze_conversations_messa
     if (data) {
         cJSON *id = cJSON_GetObjectItem(data, "id");
         cJSON *conversation_id = cJSON_GetObjectItem(data, "conversation_id");
-        cJSON *bot_id = cJSON_GetObjectItem(data, "bot_id");
         cJSON *chat_id = cJSON_GetObjectItem(data, "chat_id");
         cJSON *role = cJSON_GetObjectItem(data, "role");
         cJSON *content = cJSON_GetObjectItem(data, "content");
@@ -1597,7 +1124,6 @@ coze_error_t coze_conversations_messages_retrieve(const coze_conversations_messa
 
         message_data.id = id ? strdup(id->valuestring) : NULL;
         message_data.conversation_id = conversation_id ? strdup(conversation_id->valuestring) : NULL;
-        message_data.bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
         message_data.chat_id = chat_id ? strdup(chat_id->valuestring) : NULL;
         message_data.role = role ? strdup(role->valuestring) : NULL;
         message_data.content = content ? strdup(content->valuestring) : NULL;
@@ -1678,7 +1204,6 @@ coze_error_t coze_conversations_messages_update(const coze_conversations_message
     if (data) {
         const cJSON *id = cJSON_GetObjectItem(data, "id");
         const cJSON *conversation_id = cJSON_GetObjectItem(data, "conversation_id");
-        const cJSON *bot_id = cJSON_GetObjectItem(data, "bot_id");
         const cJSON *chat_id = cJSON_GetObjectItem(data, "chat_id");
         const cJSON *role = cJSON_GetObjectItem(data, "role");
         const cJSON *content = cJSON_GetObjectItem(data, "content");
@@ -1689,7 +1214,6 @@ coze_error_t coze_conversations_messages_update(const coze_conversations_message
 
         message_data.id = id ? strdup(id->valuestring) : NULL;
         message_data.conversation_id = conversation_id ? strdup(conversation_id->valuestring) : NULL;
-        message_data.bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
         message_data.chat_id = chat_id ? strdup(chat_id->valuestring) : NULL;
         message_data.role = role ? strdup(role->valuestring) : NULL;
         message_data.content = content ? strdup(content->valuestring) : NULL;
@@ -1761,7 +1285,6 @@ coze_error_t coze_conversations_messages_delete(const coze_conversations_message
     if (data) {
         const cJSON *id = cJSON_GetObjectItem(data, "id");
         const cJSON *conversation_id = cJSON_GetObjectItem(data, "conversation_id");
-        const cJSON *bot_id = cJSON_GetObjectItem(data, "bot_id");
         const cJSON *chat_id = cJSON_GetObjectItem(data, "chat_id");
         const cJSON *role = cJSON_GetObjectItem(data, "role");
         const cJSON *content = cJSON_GetObjectItem(data, "content");
@@ -1772,7 +1295,6 @@ coze_error_t coze_conversations_messages_delete(const coze_conversations_message
 
         message_data.id = id ? strdup(id->valuestring) : NULL;
         message_data.conversation_id = conversation_id ? strdup(conversation_id->valuestring) : NULL;
-        message_data.bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
         message_data.chat_id = chat_id ? strdup(chat_id->valuestring) : NULL;
         message_data.role = role ? strdup(role->valuestring) : NULL;
         message_data.content = content ? strdup(content->valuestring) : NULL;
@@ -1795,649 +1317,6 @@ void coze_free_conversations_messages_delete_response(coze_conversations_message
     free((void *) resp->msg);
     coze_free_response(&resp->response);
     coze_free_message(&resp->data);
-}
-
-coze_error_t coze_chat_create(const coze_chat_create_request_t *req,
-                              coze_chat_create_response_t *resp) {
-    if (!req || !resp || !req->api_token) {
-        return COZE_ERROR_INVALID_PARAM;
-    }
-
-    struct MemoryStruct chunk = {0};
-    chunk.memory = malloc(1);
-    chunk.size = 0;
-
-    char path[512];
-    snprintf(path, sizeof(path), "/v3/chat%s%s",
-             req->conversation_id ? "?conversation_id=" : "",
-             req->conversation_id ? req->conversation_id : "");
-
-
-    cJSON *body = cJSON_CreateObject();
-    if (req->bot_id) {
-        cJSON_AddStringToObject(body, "bot_id", req->bot_id);
-    }
-    if (req->user_id) {
-        cJSON_AddStringToObject(body, "user_id", req->user_id);
-    }
-    if (req->additional_messages && req->additional_messages_count > 0) {
-        cJSON *additional_messages_array = cJSON_CreateArray();
-        for (size_t i = 0; i < req->additional_messages_count; i++) {
-            cJSON *message_obj = cJSON_CreateObject();
-            if (req->additional_messages[i].role) {
-                cJSON_AddStringToObject(message_obj, "role", req->additional_messages[i].role);
-            }
-            if (req->additional_messages[i].type) {
-                cJSON_AddStringToObject(message_obj, "type", req->additional_messages[i].type);
-            }
-            if (req->additional_messages[i].content) {
-                cJSON_AddStringToObject(message_obj, "content", req->additional_messages[i].content);
-            }
-            if (req->additional_messages[i].content_type) {
-                cJSON_AddStringToObject(message_obj, "content_type", req->additional_messages[i].content_type);
-            }
-            cJSON_AddItemToArray(additional_messages_array, message_obj);
-        }
-        cJSON_AddItemToObject(body, "additional_messages", additional_messages_array);
-    }
-    cJSON_AddFalseToObject(body, "stream");
-    cJSON_AddTrueToObject(body, "auto_save_history");
-    char *json_body = cJSON_PrintUnformatted(body);
-    cJSON_Delete(body);
-
-    coze_response_t coze_response = {0};
-    coze_error_t err = make_http_request(req->api_base, req->api_token, path, "POST", json_body, &chunk,
-                                         &coze_response);
-    resp->response = coze_response;
-    free(json_body);
-    if (err != COZE_OK) {
-        free(chunk.memory);
-        return err;
-    }
-
-    cJSON *json = cJSON_Parse(chunk.memory);
-    if (!json) {
-        free(chunk.memory);
-        return COZE_ERROR_API;
-    }
-
-    char *tmp_msg = NULL;
-    err = parse_response_code(json, &tmp_msg, &resp->code);
-    resp->msg = tmp_msg;
-    if (err != COZE_OK) {
-        cJSON_Delete(json);
-        free(chunk.memory);
-        return err;
-    }
-
-    // 解析数据
-    coze_chat_t chat_data = {0};
-    const cJSON *data = cJSON_GetObjectItem(json, "data");
-    if (data) {
-        const cJSON *id = cJSON_GetObjectItem(data, "id");
-        const cJSON *conversation_id = cJSON_GetObjectItem(data, "conversation_id");
-        const cJSON *bot_id = cJSON_GetObjectItem(data, "bot_id");
-        const cJSON *created_at = cJSON_GetObjectItem(data, "created_at");
-        const cJSON *completed_at = cJSON_GetObjectItem(data, "completed_at");
-        const cJSON *status = cJSON_GetObjectItem(data, "status");
-
-        chat_data.id = id ? strdup(id->valuestring) : NULL;
-        chat_data.conversation_id = conversation_id ? strdup(conversation_id->valuestring) : NULL;
-        chat_data.bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
-        chat_data.created_at = created_at ? created_at->valueint : 0;
-        chat_data.completed_at = completed_at ? completed_at->valueint : 0;
-        chat_data.status = status ? strdup(status->valuestring) : NULL;
-    }
-    resp->data = chat_data;
-
-    cJSON_Delete(json);
-    free(chunk.memory);
-
-    return COZE_OK;
-}
-
-void coze_free_chat_create_response(coze_chat_create_response_t *resp) {
-    if (!resp) return;
-
-    free((void *) resp->msg);
-    coze_free_response(&resp->response);
-    coze_free_chat(&resp->data);
-}
-
-
-struct ChatSSECallbackContext {
-    void (*callback)(const coze_chat_event_t *chat_event);
-};
-
-void chat_stream_handler(const char *data, void *biz_ctx) {
-    pure_log("data", data);
-    const struct ChatSSECallbackContext *ctx = (struct ChatSSECallbackContext *) biz_ctx;
-
-    char *event = NULL;
-    char *sse_data = NULL;
-    char *line = (char *) data;
-    char *next_line;
-
-    // Parse event: or data: prefix
-    char *saveptr;
-    char *line_copy = strdup(line);
-    char *curr_line = strtok_r(line_copy, "\n", &saveptr);
-    while (curr_line) {
-        if (strncmp(curr_line, "event:", 6) == 0) {
-            event = strdup(curr_line + 6);
-        } else if (strncmp(curr_line, "data:", 5) == 0) {
-            sse_data = strdup(curr_line + 5);
-        }
-
-        curr_line = strtok_r(NULL, "\n", &saveptr);
-    }
-    free(line_copy);
-
-    if (!event || !sse_data || !ctx || !ctx->callback) {
-        if (event) free(event);
-        if (sse_data) free(sse_data);
-        return;
-    }
-
-    // 在堆上创建事件
-    coze_chat_event_t *event_data = calloc(1, sizeof(coze_chat_event_t));
-    event_data->event = strdup(event);
-
-    if (strcmp(event, COZE_EVENT_TYPE_DONE) == 0) {
-    } else if (strcmp(event, COZE_EVENT_TYPE_ERROR) == 0) {
-        printf("[coze_api] SSE error: %s\n", sse_data);
-    } else if (strcmp(event, COZE_EVENT_TYPE_CONVERSATION_MESSAGE_DELTA) == 0 ||
-               strcmp(event, COZE_EVENT_TYPE_CONVERSATION_MESSAGE_COMPLETED) == 0 ||
-               strcmp(event, COZE_EVENT_TYPE_CONVERSATION_AUDIO_DELTA) == 0) {
-        cJSON *json_data = cJSON_Parse(sse_data);
-        if (json_data) {
-            coze_message_t *message = calloc(1, sizeof(coze_message_t));
-            const cJSON *id = cJSON_GetObjectItem(json_data, "id");
-            const cJSON *conversation_id = cJSON_GetObjectItem(json_data, "conversation_id");
-            const cJSON *bot_id = cJSON_GetObjectItem(json_data, "bot_id");
-            const cJSON *chat_id = cJSON_GetObjectItem(json_data, "chat_id");
-            const cJSON *role = cJSON_GetObjectItem(json_data, "role");
-            const cJSON *content = cJSON_GetObjectItem(json_data, "content");
-            const cJSON *content_type = cJSON_GetObjectItem(json_data, "content_type");
-            const cJSON *type = cJSON_GetObjectItem(json_data, "type");
-            const cJSON *created_at = cJSON_GetObjectItem(json_data, "created_at");
-            const cJSON *updated_at = cJSON_GetObjectItem(json_data, "updated_at");
-
-            message->id = id ? strdup(id->valuestring) : NULL;
-            message->conversation_id = conversation_id ? strdup(conversation_id->valuestring) : NULL;
-            message->bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
-            message->chat_id = chat_id ? strdup(chat_id->valuestring) : NULL;
-            message->role = role ? strdup(role->valuestring) : NULL;
-            message->content = content ? strdup(content->valuestring) : NULL;
-            message->content_type = content_type ? strdup(content_type->valuestring) : NULL;
-            message->type = type ? strdup(type->valuestring) : NULL;
-            message->created_at = created_at ? created_at->valueint : 0;
-            message->updated_at = updated_at ? updated_at->valueint : 0;
-
-            cJSON_Delete(json_data);
-            event_data->message = message;
-        }
-    } else if (strcmp(event, COZE_EVENT_TYPE_CONVERSATION_CHAT_CREATED) == 0 ||
-               strcmp(event, COZE_EVENT_TYPE_CONVERSATION_CHAT_IN_PROGRESS) == 0 ||
-               strcmp(event, COZE_EVENT_TYPE_CONVERSATION_CHAT_COMPLETED) == 0 ||
-               strcmp(event, COZE_EVENT_TYPE_CONVERSATION_CHAT_FAILED) == 0 ||
-               strcmp(event, COZE_EVENT_TYPE_CONVERSATION_CHAT_REQUIRES_ACTION) == 0) {
-        cJSON *json_data = cJSON_Parse(sse_data);
-        if (json_data) {
-            coze_chat_t *chat = calloc(1, sizeof(coze_chat_t));
-            const cJSON *id = cJSON_GetObjectItem(json_data, "id");
-            const cJSON *conversation_id = cJSON_GetObjectItem(json_data, "conversation_id");
-            const cJSON *bot_id = cJSON_GetObjectItem(json_data, "bot_id");
-            const cJSON *created_at = cJSON_GetObjectItem(json_data, "created_at");
-            const cJSON *completed_at = cJSON_GetObjectItem(json_data, "completed_at");
-            const cJSON *status = cJSON_GetObjectItem(json_data, "status");
-
-            chat->id = id ? strdup(id->valuestring) : NULL;
-            chat->conversation_id = conversation_id ? strdup(conversation_id->valuestring) : NULL;
-            chat->bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
-            chat->created_at = created_at ? created_at->valueint : 0;
-            chat->completed_at = completed_at ? completed_at->valueint : 0;
-            chat->status = status ? strdup(status->valuestring) : NULL;
-
-            cJSON_Delete(json_data);
-            event_data->chat = chat;
-        }
-    }
-
-    if (ctx->callback) {
-        ctx->callback(event_data);
-    }
-
-    // 释放临时数据
-    free(event);
-    free(sse_data);
-}
-
-coze_error_t coze_chat_stream(const coze_chat_stream_request_t *req,
-                              coze_chat_stream_response_t *resp) {
-    if (!req || !resp || !req->api_token) {
-        return COZE_ERROR_INVALID_PARAM;
-    }
-
-    char path[512];
-    snprintf(path, sizeof(path), "/v3/chat%s%s",
-             req->conversation_id ? "?conversation_id=" : "",
-             req->conversation_id ? req->conversation_id : "");
-
-    cJSON *body = cJSON_CreateObject();
-    if (req->bot_id) {
-        cJSON_AddStringToObject(body, "bot_id", req->bot_id);
-    }
-    if (req->user_id) {
-        cJSON_AddStringToObject(body, "user_id", req->user_id);
-    }
-    if (req->additional_messages && req->additional_messages_count > 0) {
-        cJSON *additional_messages_array = cJSON_CreateArray();
-        for (size_t i = 0; i < req->additional_messages_count; i++) {
-            cJSON *message_obj = cJSON_CreateObject();
-            if (req->additional_messages[i].role) {
-                cJSON_AddStringToObject(message_obj, "role", req->additional_messages[i].role);
-            }
-            if (req->additional_messages[i].type) {
-                cJSON_AddStringToObject(message_obj, "type", req->additional_messages[i].type);
-            }
-            if (req->additional_messages[i].content) {
-                cJSON_AddStringToObject(message_obj, "content", req->additional_messages[i].content);
-            }
-            if (req->additional_messages[i].content_type) {
-                cJSON_AddStringToObject(message_obj, "content_type", req->additional_messages[i].content_type);
-            }
-            cJSON_AddItemToArray(additional_messages_array, message_obj);
-        }
-        cJSON_AddItemToObject(body, "additional_messages", additional_messages_array);
-    }
-    cJSON_AddTrueToObject(body, "stream");
-    if (req->auto_save_history) {
-        cJSON_AddBoolToObject(body, "auto_save_history", req->auto_save_history);
-    }
-    char *json_body = cJSON_PrintUnformatted(body);
-    cJSON_Delete(body);
-
-    coze_response_t coze_response = {0};
-
-    struct ChatSSECallbackContext biz_ctx = {
-        .callback = req->on_event,
-    };
-    const coze_error_t err = make_http_sse_request(req->api_base, req->api_token, path, "POST", json_body,
-                                                   chat_stream_handler,
-                                                   &biz_ctx,
-                                                   &coze_response);
-    resp->response = coze_response;
-    free(json_body);
-    if (err != COZE_OK) {
-        return err;
-    }
-
-    resp->code = 0;
-    resp->msg = "";
-
-    if (err != COZE_OK) {
-        return err;
-    }
-
-    return COZE_OK;
-}
-
-void coze_free_chat_stream_response(coze_chat_stream_response_t *resp) {
-    if (!resp) return;
-
-    if (resp->msg && strlen(resp->msg) > 0) {
-        free((void *) resp->msg);
-    }
-    coze_free_response(&resp->response);
-}
-
-
-coze_error_t coze_chat_retrieve(const coze_chat_retrieve_request_t *req,
-                                coze_chat_retrieve_response_t *resp) {
-    if (!req || !resp || !req->conversation_id || !req->chat_id) {
-        return COZE_ERROR_INVALID_PARAM;
-    }
-
-    struct MemoryStruct chunk = {0};
-    chunk.memory = malloc(1);
-    chunk.size = 0;
-
-    char path[512];
-    snprintf(path, sizeof(path), "/v3/chat/retrieve?conversation_id=%s&chat_id=%s",
-             req->conversation_id, req->chat_id);
-
-
-    coze_response_t coze_response = {0};
-    coze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &chunk, &coze_response);
-    resp->response = coze_response;
-
-    if (err != COZE_OK) {
-        free(chunk.memory);
-        return err;
-    }
-
-    cJSON *json = cJSON_Parse(chunk.memory);
-    if (!json) {
-        free(chunk.memory);
-        return COZE_ERROR_API;
-    }
-
-    char *tmp_msg = NULL;
-    err = parse_response_code(json, &tmp_msg, &resp->code);
-    resp->msg = tmp_msg;
-    if (err != COZE_OK) {
-        cJSON_Delete(json);
-        free(chunk.memory);
-        return err;
-    }
-
-    // 解析数据
-    coze_chat_t chat_data = {0};
-    const cJSON *data = cJSON_GetObjectItem(json, "data");
-    if (data) {
-        const cJSON *id = cJSON_GetObjectItem(data, "id");
-        const cJSON *conversation_id = cJSON_GetObjectItem(data, "conversation_id");
-        const cJSON *bot_id = cJSON_GetObjectItem(data, "bot_id");
-        const cJSON *created_at = cJSON_GetObjectItem(data, "created_at");
-        const cJSON *completed_at = cJSON_GetObjectItem(data, "completed_at");
-        const cJSON *status = cJSON_GetObjectItem(data, "status");
-
-        chat_data.id = id ? strdup(id->valuestring) : NULL;
-        chat_data.conversation_id = conversation_id ? strdup(conversation_id->valuestring) : NULL;
-        chat_data.bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
-        chat_data.created_at = created_at ? created_at->valueint : 0;
-        chat_data.completed_at = completed_at ? completed_at->valueint : 0;
-        chat_data.status = status ? strdup(status->valuestring) : NULL;
-    }
-    resp->data = chat_data;
-
-    cJSON_Delete(json);
-    free(chunk.memory);
-
-    return COZE_OK;
-}
-
-void coze_free_chat_retrieve_response(coze_chat_retrieve_response_t *resp) {
-    if (!resp) return;
-
-    free((void *) resp->msg);
-    coze_free_response(&resp->response);
-    coze_free_chat(&resp->data);
-}
-
-coze_error_t coze_chat_messages_list(const coze_chat_messages_list_request_t *req,
-                                     coze_chat_messages_list_response_t *resp) {
-    if (!req || !resp || !req->conversation_id || !req->chat_id) {
-        return COZE_ERROR_INVALID_PARAM;
-    }
-
-    struct MemoryStruct chunk = {0};
-    chunk.memory = malloc(1);
-    chunk.size = 0;
-
-    char path[512];
-    snprintf(path, sizeof(path),
-             "/v3/chat/message/list?conversation_id=%s&chat_id=%s",
-             req->conversation_id, req->chat_id);
-
-
-    coze_response_t coze_response = {0};
-    coze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &chunk, &coze_response);
-    resp->response = coze_response;
-
-    if (err != COZE_OK) {
-        free(chunk.memory);
-        return err;
-    }
-
-    cJSON *json = cJSON_Parse(chunk.memory);
-    if (!json) {
-        free(chunk.memory);
-        return COZE_ERROR_API;
-    }
-
-    char *tmp_msg = NULL;
-    err = parse_response_code(json, &tmp_msg, &resp->code);
-    resp->msg = tmp_msg;
-    if (err != COZE_OK) {
-        cJSON_Delete(json);
-        free(chunk.memory);
-        return err;
-    }
-
-    // 解析数据
-    coze_chat_messages_list_data_t messages_data = {0};
-    const cJSON *data = cJSON_GetObjectItem(json, "data");
-    if (data) {
-        const int messages_count = cJSON_GetArraySize(data);
-        messages_data.messages_count = messages_count;
-        messages_data.messages = calloc(messages_count, sizeof(coze_message_t));
-
-        for (int i = 0; i < messages_count; i++) {
-            const cJSON *message = cJSON_GetArrayItem(data, i);
-            if (message) {
-                const cJSON *id = cJSON_GetObjectItem(message, "id");
-                const cJSON *conversation_id = cJSON_GetObjectItem(message, "conversation_id");
-                const cJSON *bot_id = cJSON_GetObjectItem(message, "bot_id");
-                const cJSON *chat_id = cJSON_GetObjectItem(message, "chat_id");
-                const cJSON *role = cJSON_GetObjectItem(message, "role");
-                const cJSON *content = cJSON_GetObjectItem(message, "content");
-                const cJSON *content_type = cJSON_GetObjectItem(message, "content_type");
-                const cJSON *type = cJSON_GetObjectItem(message, "type");
-                const cJSON *created_at = cJSON_GetObjectItem(message, "created_at");
-                const cJSON *updated_at = cJSON_GetObjectItem(message, "updated_at");
-
-                messages_data.messages[i].id = id ? strdup(id->valuestring) : NULL;
-                messages_data.messages[i].conversation_id = conversation_id
-                                                                ? strdup(conversation_id->valuestring)
-                                                                : NULL;
-                messages_data.messages[i].bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
-                messages_data.messages[i].chat_id = chat_id ? strdup(chat_id->valuestring) : NULL;
-                messages_data.messages[i].role = role ? strdup(role->valuestring) : NULL;
-                messages_data.messages[i].content = content ? strdup(content->valuestring) : NULL;
-                messages_data.messages[i].content_type = content_type ? strdup(content_type->valuestring) : NULL;
-                messages_data.messages[i].type = type ? strdup(type->valuestring) : NULL;
-                messages_data.messages[i].created_at = created_at ? created_at->valueint : 0;
-                messages_data.messages[i].updated_at = updated_at ? updated_at->valueint : 0;
-            }
-        }
-    }
-    resp->data = messages_data;
-
-    cJSON_Delete(json);
-    free(chunk.memory);
-
-    return COZE_OK;
-}
-
-void coze_free_chat_messages_list_response(coze_chat_messages_list_response_t *resp) {
-    if (!resp) return;
-
-    free((void *) resp->msg);
-    coze_free_response(&resp->response);
-    for (int i = 0; i < resp->data.messages_count; i++) {
-        coze_free_message(&resp->data.messages[i]);
-    }
-    free(resp->data.messages);
-}
-
-
-coze_error_t coze_chat_submit_tool_outputs_create(const coze_chat_submit_tool_outputs_create_request_t *req,
-                                                  coze_chat_submit_tool_outputs_create_response_t *resp) {
-    if (!req || !resp || !req->conversation_id || !req->chat_id) {
-        return COZE_ERROR_INVALID_PARAM;
-    }
-
-    struct MemoryStruct chunk = {0};
-    chunk.memory = malloc(1);
-    chunk.size = 0;
-
-    char path[512];
-    snprintf(path, sizeof(path), "/v3/chat/submit_tool_outputs?conversation_id=%s&chat_id=%s",
-             req->conversation_id, req->chat_id);
-
-
-    cJSON *body = cJSON_CreateObject();
-    if (req->tool_outputs && req->tool_outputs_count > 0) {
-        cJSON *tool_outputs_array = cJSON_CreateArray();
-        for (size_t i = 0; i < req->tool_outputs_count; i++) {
-            cJSON *tool_output_obj = cJSON_CreateObject();
-            if (req->tool_outputs[i].tool_call_id) {
-                cJSON_AddStringToObject(tool_output_obj, "tool_call_id", req->tool_outputs[i].tool_call_id);
-            }
-            if (req->tool_outputs[i].output) {
-                cJSON_AddStringToObject(tool_output_obj, "output", req->tool_outputs[i].output);
-            }
-            cJSON_AddItemToArray(tool_outputs_array, tool_output_obj);
-        }
-        cJSON_AddItemToObject(body, "tool_outputs", tool_outputs_array);
-    }
-    cJSON_AddFalseToObject(body, "stream");
-    char *json_body = cJSON_PrintUnformatted(body);
-    cJSON_Delete(body);
-
-    coze_response_t coze_response = {0};
-    coze_error_t err = make_http_request(req->api_base, req->api_token, path, "POST", json_body, &chunk,
-                                         &coze_response);
-    resp->response = coze_response;
-    free(json_body);
-    if (err != COZE_OK) {
-        free(chunk.memory);
-        return err;
-    }
-
-    cJSON *json = cJSON_Parse(chunk.memory);
-    if (!json) {
-        free(chunk.memory);
-        return COZE_ERROR_API;
-    }
-
-    char *tmp_msg = NULL;
-    err = parse_response_code(json, &tmp_msg, &resp->code);
-    resp->msg = tmp_msg;
-    if (err != COZE_OK) {
-        cJSON_Delete(json);
-        free(chunk.memory);
-        return err;
-    }
-
-    // 解析数据
-    coze_chat_t chat_data = {0};
-    const cJSON *data = cJSON_GetObjectItem(json, "data");
-    if (data) {
-        const cJSON *id = cJSON_GetObjectItem(data, "id");
-        const cJSON *conversation_id = cJSON_GetObjectItem(data, "conversation_id");
-        const cJSON *bot_id = cJSON_GetObjectItem(data, "bot_id");
-        const cJSON *created_at = cJSON_GetObjectItem(data, "created_at");
-        const cJSON *completed_at = cJSON_GetObjectItem(data, "completed_at");
-        const cJSON *status = cJSON_GetObjectItem(data, "status");
-
-        chat_data.id = id ? strdup(id->valuestring) : NULL;
-        chat_data.conversation_id = conversation_id ? strdup(conversation_id->valuestring) : NULL;
-        chat_data.bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
-        chat_data.created_at = created_at ? created_at->valueint : 0;
-        chat_data.completed_at = completed_at ? completed_at->valueint : 0;
-        chat_data.status = status ? strdup(status->valuestring) : NULL;
-    }
-    resp->data = chat_data;
-
-    cJSON_Delete(json);
-    free(chunk.memory);
-
-    return COZE_OK;
-}
-
-void coze_free_chat_submit_tool_outputs_create_response(coze_chat_submit_tool_outputs_create_response_t *resp) {
-    if (!resp) return;
-
-    free((void *) resp->msg);
-    coze_free_response(&resp->response);
-    coze_free_chat(&resp->data);
-}
-
-coze_error_t coze_chat_cancel(const coze_chat_cancel_request_t *req,
-                              coze_chat_cancel_response_t *resp) {
-    if (!req || !resp || !req->api_token || !req->conversation_id || !req->chat_id) {
-        return COZE_ERROR_INVALID_PARAM;
-    }
-
-    struct MemoryStruct chunk = {0};
-    chunk.memory = malloc(1);
-    chunk.size = 0;
-
-    char path[512];
-    snprintf(path, sizeof(path), "/v3/chat/cancel");
-
-
-    cJSON *body = cJSON_CreateObject();
-    if (req->conversation_id) {
-        cJSON_AddStringToObject(body, "conversation_id", req->conversation_id);
-    }
-    if (req->chat_id) {
-        cJSON_AddStringToObject(body, "chat_id", req->chat_id);
-    }
-    char *json_body = cJSON_PrintUnformatted(body);
-    cJSON_Delete(body);
-
-    coze_response_t coze_response = {0};
-    coze_error_t err = make_http_request(req->api_base, req->api_token, path, "POST", json_body, &chunk,
-                                         &coze_response);
-    resp->response = coze_response;
-    free(json_body);
-
-    if (err != COZE_OK) {
-        free(chunk.memory);
-        return err;
-    }
-
-    cJSON *json = cJSON_Parse(chunk.memory);
-    if (!json) {
-        free(chunk.memory);
-        return COZE_ERROR_API;
-    }
-
-    char *tmp_msg = NULL;
-    err = parse_response_code(json, &tmp_msg, &resp->code);
-    resp->msg = tmp_msg;
-    if (err != COZE_OK) {
-        cJSON_Delete(json);
-        free(chunk.memory);
-        return err;
-    }
-
-    // 解析数据
-    coze_chat_t chat_data = {0};
-    const cJSON *data = cJSON_GetObjectItem(json, "data");
-    if (data) {
-        const cJSON *id = cJSON_GetObjectItem(data, "id");
-        const cJSON *conversation_id = cJSON_GetObjectItem(data, "conversation_id");
-        const cJSON *bot_id = cJSON_GetObjectItem(data, "bot_id");
-        const cJSON *created_at = cJSON_GetObjectItem(data, "created_at");
-        const cJSON *completed_at = cJSON_GetObjectItem(data, "completed_at");
-        const cJSON *status = cJSON_GetObjectItem(data, "status");
-
-        chat_data.id = id ? strdup(id->valuestring) : NULL;
-        chat_data.conversation_id = conversation_id ? strdup(conversation_id->valuestring) : NULL;
-        chat_data.bot_id = bot_id ? strdup(bot_id->valuestring) : NULL;
-        chat_data.created_at = created_at ? created_at->valueint : 0;
-        chat_data.completed_at = completed_at ? completed_at->valueint : 0;
-        chat_data.status = status ? strdup(status->valuestring) : NULL;
-    }
-    resp->data = chat_data;
-
-    cJSON_Delete(json);
-    free(chunk.memory);
-
-    return COZE_OK;
-}
-
-void coze_free_chat_cancel_response(coze_chat_cancel_response_t *resp) {
-    if (!resp) return;
-
-    free((void *) resp->msg);
-    coze_free_response(&resp->response);
-    coze_free_chat(&resp->data);
 }
 
 coze_error_t coze_files_upload(const coze_files_upload_request_t *req,
@@ -2627,9 +1506,6 @@ coze_error_t coze_workflows_runs_create(const coze_workflows_runs_create_request
     cJSON *body = cJSON_CreateObject();
     if (req->workflow_id) {
         cJSON_AddStringToObject(body, "workflow_id", req->workflow_id);
-    }
-    if (req->bot_id) {
-        cJSON_AddStringToObject(body, "bot_id", req->bot_id);
     }
     if (req->is_async) {
         cJSON_AddBoolToObject(body, "is_async", req->is_async);
@@ -2858,9 +1734,6 @@ coze_error_t coze_workflows_runs_stream(const coze_workflows_runs_stream_request
     if (req->workflow_id) {
         cJSON_AddStringToObject(body, "workflow_id", req->workflow_id);
     }
-    if (req->bot_id) {
-        cJSON_AddStringToObject(body, "bot_id", req->bot_id);
-    }
     char *json_body = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
 
@@ -2909,9 +1782,6 @@ coze_error_t coze_workflows_runs_resume(const coze_workflows_runs_resume_request
     cJSON *body = cJSON_CreateObject();
     if (req->workflow_id) {
         cJSON_AddStringToObject(body, "workflow_id", req->workflow_id);
-    }
-    if (req->bot_id) {
-        cJSON_AddStringToObject(body, "bot_id", req->bot_id);
     }
     char *json_body = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
@@ -3140,26 +2010,6 @@ void coze_free_response(coze_response_t *resp) {
     free((void *) resp->logid);
 }
 
-void coze_free_bot(coze_bot_t *bot) {
-    if (!bot) return;
-
-    if (bot->bot_id) {
-        free((void *) bot->bot_id);
-    }
-    if (bot->name) {
-        free((void *) bot->name);
-    }
-    if (bot->description) {
-        free((void *) bot->description);
-    }
-    if (bot->icon_url) {
-        free((void *) bot->icon_url);
-    }
-    if (bot->version) {
-        free((void *) bot->version);
-    }
-}
-
 void coze_free_conversation(coze_conversation_t *conversation) {
     if (!conversation) return;
 
@@ -3172,28 +2022,11 @@ void coze_free_message(coze_message_t *message) {
 
     free((void *) message->id);
     free((void *) message->conversation_id);
-    free((void *) message->bot_id);
     free((void *) message->chat_id);
     free((void *) message->role);
     free((void *) message->content);
     free((void *) message->content_type);
     free((void *) message->type);
-}
-
-void coze_free_chat(coze_chat_t *chat) {
-    if (!chat) return;
-
-    free((void *) chat->id);
-    free((void *) chat->conversation_id);
-    free((void *) chat->bot_id);
-    free((void *) chat->status);
-    free((void *) chat->last_error.msg);
-    free((void *) chat->required_action.type);
-    for (int i = 0; i < chat->required_action.submit_tool_outputs.tool_calls_count; i++) {
-        free((void *) chat->required_action.submit_tool_outputs.tool_calls[i].function->name);
-        free((void *) chat->required_action.submit_tool_outputs.tool_calls[i].function->arguments);
-    }
-    free(chat->required_action.submit_tool_outputs.tool_calls);
 }
 
 void coze_free_file(coze_file_t *file) {
@@ -3241,16 +2074,3 @@ void coze_free_oauth_token(coze_oauth_token_t *token) {
     }
 }
 
-void coze_free_bots_list_data(coze_bots_list_data_t *data) {
-    if (!data) return;
-
-    for (int i = 0; i < data->space_bot_count; i++) {
-        free((void *) data->space_bots[i].bot_id);
-        free((void *) data->space_bots[i].bot_name);
-        free((void *) data->space_bots[i].description);
-        free((void *) data->space_bots[i].icon_url);
-        free((void *) data->space_bots[i].publish_time);
-    }
-
-    free(data->space_bots);
-}

@@ -8,15 +8,8 @@ int main() {
         fprintf(stderr, "Error: COZE_API_TOKEN environment variable not set\n");
         return 1;
     }
-    const char *bot_id = getenv("COZE_BOT_ID");
-    if (!bot_id) {
-        fprintf(stderr, "Error: COZE_BOT_ID environment variable not set\n");
-        return 1;
-    }
-
     const coze_conversations_create_request_t req = {
-        .api_token = api_token,
-        .bot_id = bot_id
+        .api_token = api_token
     };
     coze_conversations_create_response_t resp = {0};
     const coze_error_t err = coze_conversations_create(&req, &resp);

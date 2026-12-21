@@ -33,7 +33,6 @@ int main() {
     for (int i = 0; i < resp.data.messages_count; i++) {
         printf("message[%d].id: %s\n", i, resp.data.messages[i].id);
         printf("message[%d].conversation_id: %s\n", i, resp.data.messages[i].conversation_id);
-        printf("message[%d].bot_id: %s\n", i, resp.data.messages[i].bot_id);
         printf("message[%d].chat_id: %s\n", i, resp.data.messages[i].chat_id);
         printf("message[%d].role: %s\n", i, resp.data.messages[i].role);
         printf("message[%d].content: %s\n", i, resp.data.messages[i].content);

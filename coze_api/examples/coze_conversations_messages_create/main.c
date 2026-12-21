@@ -30,7 +30,6 @@ int main() {
     printf("log_id: %s\n", resp.response.logid);
     printf("id: %s\n", resp.data.id);
     printf("conversation_id: %s\n", resp.data.conversation_id);
-    printf("bot_id: %s\n", resp.data.bot_id);
     printf("chat_id: %s\n", resp.data.chat_id);
     printf("role: %s\n", resp.data.role);
     printf("content: %s\n", resp.data.content);

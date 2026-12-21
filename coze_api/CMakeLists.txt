@@ -20,17 +20,6 @@ add_library(${PROJECT_NAME} STATIC
         examples/coze_auth_web_oauth_get_oauth_url/main.c
         examples/coze_auth_web_oauth_get_access_token/main.c
         examples/coze_audio_rooms_create/main.c
-        examples/coze_bots_create/main.c
-        examples/coze_bots_list/main.c
-        examples/coze_bots_publish/main.c
-        examples/coze_bots_retrieve/main.c
-        examples/coze_bots_update/main.c
-        examples/coze_chat_cancel/main.c
-        examples/coze_chat_create/main.c
-        examples/coze_chat_messages_list/main.c
-        examples/coze_chat_retrieve/main.c
-        examples/coze_chat_stream/main.c
-        examples/coze_chat_submit_tool_outputs_create/main.c
         examples/coze_conversations_messages_update/main.c
         examples/coze_files_retrieve/main.c
         examples/coze_files_upload/main.c

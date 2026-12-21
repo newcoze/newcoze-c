@@ -18,17 +18,6 @@ run examples:
 |--------------------------------------------------------------------------------------------------|------------------------------|
 | [coze_audio_rooms_create](./coze_api/examples/coze_audio_rooms_create)                           | Create an audio room         |
 | [coze_audio_voices_list](./coze_api/examples/coze_audio_voices_list)                             | List available audio voices  |
-| [coze_bots_create](./coze_api/examples/coze_bots_create)                                         | Create a new bot             |
-| [coze_bots_list](./coze_api/examples/coze_bots_list)                                             | List all bots                |
-| [coze_bots_publish](./coze_api/examples/coze_bots_publish)                                       | Publish a bot                |
-| [coze_bots_retrieve](./coze_api/examples/coze_bots_retrieve)                                     | Get bot details              |
-| [coze_bots_update](./coze_api/examples/coze_bots_update)                                         | Update bot settings          |
-| [coze_chat_cancel](./coze_api/examples/coze_chat_cancel)                                         | Cancel an ongoing chat       |
-| [coze_chat_create](./coze_api/examples/coze_chat_create)                                         | Start a new chat             |
-| [coze_chat_messages_list](./coze_api/examples/coze_chat_messages_list)                           | List chat messages           |
-| [coze_chat_retrieve](./coze_api/examples/coze_chat_retrieve)                                     | Get chat details             |
-| [coze_chat_stream](./coze_api/examples/coze_chat_stream)                                         | Stream chat messages         |
-| [coze_chat_submit_tool_outputs_create](./coze_api/examples/coze_chat_submit_tool_outputs_create) | Submit tool outputs for chat |
 | [coze_conversations_create](./coze_api/examples/coze_conversations_create)                       | Create a conversation        |
 | [coze_conversations_messages_create](./coze_api/examples/coze_conversations_messages_create)     | Create conversation message  |
 | [coze_conversations_messages_delete](./coze_api/examples/coze_conversations_messages_delete)     | Delete conversation message  |
@@ -55,29 +44,29 @@ int main() {
         fprintf(stderr, "Error: COZE_API_TOKEN environment variable not set\n");
         return 1;
     }
-    const char *bot_id = getenv("COZE_BOT_ID");
-    if (!bot_id) {
-        fprintf(stderr, "Error: COZE_BOT_ID environment variable not set\n");
+    const char *workflow_id = getenv("COZE_WORKFLOW_ID");
+    if (!workflow_id) {
+        fprintf(stderr, "Error: COZE_WORKFLOW_ID environment variable not set\n");
         return 1;
     }
 
-    const coze_bots_retrieve_request_t req = {.bot_id = bot_id};
-    coze_bots_retrieve_response_t resp = {0};
-    const coze_error_t err = coze_bots_retrieve(&req, &resp);
+    const coze_workflows_runs_create_request_t req = {
+        .api_token = api_token,
+        .workflow_id = workflow_id,
+        .is_async = false,
+    };
+    coze_workflows_runs_create_response_t resp = {0};
+    const coze_error_t err = coze_workflows_runs_create(&req, &resp);
     if (err != COZE_OK) {
-        fprintf(stderr, "Error getting bot info: %d\n", err);
+        fprintf(stderr, "Error creating workflow run: %d, code: %d, msg: %s\n", err, resp.code, resp.msg);
         return 1;
     }
     printf("log_id: %s\n", resp.response.logid);
-    printf("bot_id: %s\n", resp.data.bot_id);
-    printf("name: %s\n", resp.data.name);
-    printf("description: %s\n", resp.data.description);
-    printf("icon_url: %s\n", resp.data.icon_url);
-    printf("create_time: %ld\n", resp.data.create_time);
-    printf("update_time: %ld\n", resp.data.update_time);
-    printf("version: %s\n", resp.data.version);
+    printf("data: %s\n", resp.data.data);
+    printf("debug_url: %s\n", resp.data.debug_url);
+    printf("execute_id: %s\n", resp.data.execute_id);
 
-    coze_free_bots_retrieve_response(&resp);
+    coze_free_workflows_runs_create_response(&resp);
     return 0;
 }
 ```

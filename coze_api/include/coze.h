@@ -56,30 +56,10 @@ typedef struct {
 #define COZE_MESSAGE_OBJECT_STRING_TYPE_IMAGE "image"
 #define COZE_MESSAGE_OBJECT_STRING_TYPE_AUDIO "audio"
 
-// The running status of the session
-// The session has been created
-#define COZE_CHAT_STATUS_CREATED "created"
-// The Bot is processing
-#define COZE_CHAT_STATUS_COMPLETED "completed"
-// The Bot has finished processing, and the session has ended
-#define COZE_CHAT_STATUS_FAILED "failed"
-// The session is interrupted and requires further processing
-#define COZE_CHAT_STATUS_REQUIRES_ACTION "requires_action"
-
-// Event for creating a conversation, indicating the start of the conversation.
-#define COZE_EVENT_TYPE_CONVERSATION_CHAT_CREATED "conversation.chat.created"
-// The server is processing the conversation.
-#define COZE_EVENT_TYPE_CONVERSATION_CHAT_IN_PROGRESS "conversation.chat.in_progress"
 // Incremental message, usually an incremental message when type=answer.
 #define COZE_EVENT_TYPE_CONVERSATION_MESSAGE_DELTA "conversation.message.delta"
 // The message has been completely replied to. At this point, the streaming package contains the spliced results of all message.delta, and each message is in a completed state.
 #define COZE_EVENT_TYPE_CONVERSATION_MESSAGE_COMPLETED "conversation.message.completed"
-// The conversation is completed.
-#define COZE_EVENT_TYPE_CONVERSATION_CHAT_COMPLETED "conversation.chat.completed"
-// This event is used to mark a failed conversation.
-#define COZE_EVENT_TYPE_CONVERSATION_CHAT_FAILED "conversation.chat.failed"
-// The conversation is interrupted and requires the user to report the execution results of the tool.
-#define COZE_EVENT_TYPE_CONVERSATION_CHAT_REQUIRES_ACTION "conversation.chat.requires_action"
 // If there is a voice message in the input message, the conversation.audio.delta event will be returned in the
 // streaming response event. The data of this event corresponds to the Message Object. The content_type is audio,
 // and the content is a PCM audio clip with a sampling rate of 24kHz, raw 16 bit, 1 channel, little-endian.
@@ -93,17 +73,6 @@ typedef struct {
 #define COZE_ORDER_DESC "desc"
 // 正序
 #define COZE_ORDER_ASC "asc"
-
-// chat.status
-#define COZE_CHAT_STATUS_CREATED "created" // 对话已创建。
-#define COZE_CHAT_STATUS_IN_PROGRESS "in_progress" // 智能体正在处理中。
-#define COZE_CHAT_STATUS_COMPLETED "completed" // 智能体已完成处理，本次对话结束。
-#define COZE_CHAT_STATUS_FAILED "failed"
-#define COZE_CHAT_STATUS_REQUIRES_ACTION "requires_action" // 对话中断，需要进一步处理。
-#define COZE_CHAT_STATUS_CANCELED "canceled" // 对话已取消。
-
-// required_action.type
-#define COZE_CHAT_REQUIRED_ACTION_TYPE_SUBMIT_TOOL_OUTPUTS "submit_tool_outputs"
 
 // workflows.runs.stream
 // The output message from the workflow node, such as the output message from
@@ -138,7 +107,6 @@ typedef struct {
     // response message
     const char *id; // 消息 ID
     const char *conversation_id; // 会话 ID
-    const char *bot_id; // Bot ID
     const char *chat_id; // 聊天 ID
     long created_at; // 创建时间
     long updated_at; // 更新时间
@@ -203,169 +171,6 @@ typedef struct {
 
 // *** auth.web_oauth.refresh_access_token ***
 
-// *** bots.create ***
-
-typedef struct {
-    const char *model_id; // 模型 ID
-    const char *model_name; // 模型名称
-} coze_bots_model_info_t;
-
-typedef struct {
-    const char *api_id; // API ID
-    const char *name; // API 名称
-    const char *description; // API 描述
-} coze_bots_plugin_info_api_info_t;
-
-typedef struct {
-    const char *plugin_id; // 插件 ID
-    const char *name; // 插件名称
-    const char *description; // 插件描述
-    const char *icon_url; // 插件图标 URL
-    coze_bots_plugin_info_api_info_t *api_info_list; // API 信息列表
-    int api_info_count; // API 信息数量
-} coze_bots_plugin_info_t;
-
-typedef struct {
-    const char *prompt; // 提示词
-} coze_bots_prompt_info_t;
-
-typedef struct {
-    const char *prologue; // 开场白
-    const char **suggested_questions; // 建议问题列表
-    int suggested_questions_count; // 建议问题数量
-} coze_bots_onboarding_info_t;
-
-typedef struct {
-    const char *bot_id; // Bot ID
-    const char *name; // Bot 名称
-    const char *description; // Bot 描述
-    const char *icon_url; // 图标 URL
-    long create_time; // 创建时间
-    long update_time; // 更新时间
-    const char *version; // 版本
-    coze_bots_prompt_info_t prompt_info; // 提示词信息
-    coze_bots_onboarding_info_t onboarding_info; // 引导信息
-    int bot_mode; // Bot 模式
-    coze_bots_model_info_t model_info; // 模型信息
-    coze_bots_plugin_info_t *plugin_info_list; // 插件信息列表
-    int plugin_count; // 插件数量
-} coze_bot_t;
-
-typedef struct {
-    int code;
-    const char *msg;
-    coze_bot_t data;
-    coze_response_t response;
-} coze_bots_create_response_t;
-
-typedef struct {
-    const char *api_token;
-    const char *api_base; // default: api.coze.cn
-
-    const char *space_id; // 工作空间 ID
-    const char *name; // Bot 名称
-    const char *description; // Bot 描述
-    const char *icon_file_id; // 图标文件 ID
-    coze_bots_prompt_info_t *prompt_info; // 提示词信息
-    coze_bots_onboarding_info_t *onboarding_info; // 引导信息
-} coze_bots_create_request_t;
-
-// *** bots.create ***
-
-// *** bots.update ***
-
-typedef struct {
-    int code;
-    const char *msg;
-    coze_response_t response;
-} coze_bots_update_response_t;
-
-typedef struct {
-    const char *api_token;
-    const char *api_base; // default: api.coze.cn
-
-    const char *bot_id; // Bot ID
-    const char *name; // Bot 名称
-    const char *description; // Bot 描述
-    const char *icon_file_id; // 图标文件 ID
-    coze_bots_prompt_info_t *prompt_info; // 提示词信息
-    coze_bots_onboarding_info_t *onboarding_info; // 引导信息
-} coze_bots_update_request_t;
-
-// *** bots.update ***
-
-// *** bots.publish ***
-
-typedef struct {
-    int code;
-    const char *msg;
-    coze_bot_t data;
-    coze_response_t response;
-} coze_bots_publish_response_t;
-
-typedef struct {
-    const char *api_token;
-    const char *api_base; // default: api.coze.cn
-
-    const char *bot_id; // Bot ID
-    const char **connector_ids; // 连接器 ID 列表
-    int connector_ids_count; // 连接器 ID 数量
-} coze_bots_publish_request_t;
-
-// *** bots.publish ***
-
-// *** bots.list ***
-
-typedef struct {
-    const char *bot_id; // Bot ID
-    const char *bot_name; // Bot 名称
-    const char *description; // Bot 描述
-    const char *icon_url; // 图标 URL
-    const char *publish_time; // 发布时间
-} coze_simple_bot_t;
-
-typedef struct {
-    coze_simple_bot_t *space_bots;
-    int space_bot_count;
-    int total;
-} coze_bots_list_data_t;
-
-typedef struct {
-    int code;
-    const char *msg;
-    coze_bots_list_data_t data;
-    coze_response_t response;
-} coze_bots_list_response_t;
-
-typedef struct {
-    const char *api_token;
-    const char *api_base; // default: api.coze.cn
-
-    const char *space_id; // 空间 ID
-    int page_num; // 页码，从 1 开始
-    int page_size; // 每页数量
-} coze_bots_list_request_t;
-
-// *** bots.list ***
-
-// *** bots.retrieve ***
-
-typedef struct {
-    int code;
-    const char *msg;
-    coze_bot_t data;
-    coze_response_t response;
-} coze_bots_retrieve_response_t;
-
-typedef struct {
-    const char *api_token;
-    const char *api_base; // default: api.coze.cn
-
-    const char *bot_id; // Bot ID
-} coze_bots_retrieve_request_t;
-
-// *** bots.retrieve ***
-
 // *** workspaces list ***
 
 typedef struct {
@@ -423,8 +228,6 @@ typedef struct {
     const char *api_token;
     const char *api_base; // default: api.coze.cn
 
-
-    const char *bot_id; // Bot ID
     coze_message_t *messages; // 消息列表
     int message_count; // 消息数量
     // const char *meta_data; // 元数据，可选的键值对
@@ -563,194 +366,6 @@ typedef struct {
 
 // *** conversations.messages.delete ***
 
-// *** chat.create ***
-
-typedef struct {
-    int code; // 返回码
-    const char *msg; // 返回信息
-} coze_last_error_t;
-
-typedef struct {
-    const char *name; // The name of the method.
-    const char *arguments; // The parameters of the method.
-} coze_chat_tool_call_function_t;
-
-typedef struct {
-    const char *id; // The ID for reporting the running results.
-    const char *type; // The type of tool, with the enum value of function.
-    coze_chat_tool_call_function_t *function; // The definition of the execution method function.
-} coze_chat_tool_call_t;
-
-typedef struct {
-    coze_chat_tool_call_t *tool_calls; // Details of the specific reported information.
-    int tool_calls_count; // 工具调用数量
-} coze_chat_submit_tool_outputs_t;
-
-typedef struct {
-    const char *type; // COZE_CHAT_REQUIRED_ACTION_TYPE_SUBMIT_TOOL_OUTPUTS
-    coze_chat_submit_tool_outputs_t submit_tool_outputs; // Details of the specific reported information.
-} coze_chat_required_action_t;
-
-typedef struct {
-    int token_count;
-    // The total number of Tokens consumed in this chat, including the consumption for both the input and output parts.
-    int output_count; // The total number of Tokens consumed for the output part.
-    int input_count; // The total number of Tokens consumed for the input part.
-} coze_chat_usage_t;
-
-typedef struct {
-    const char *id; // 对话 ID
-    const char *conversation_id; // 会话 ID
-    const char *bot_id; // Bot ID
-    long created_at; // 创建时间
-    long completed_at; // 结束时间
-    // const char *meta_data; // 元数据
-    coze_last_error_t last_error; // 错误信息
-    const char *status;
-    // 状态: COZE_CHAT_STATUS_CREATED, COZE_CHAT_STATUS_IN_PROGRESS, COZE_CHAT_STATUS_COMPLETED, COZE_CHAT_STATUS_FAILED, COZE_CHAT_STATUS_REQUIRES_ACTION, COZE_CHAT_STATUS_CANCELED
-    coze_chat_required_action_t required_action; // 需要运行的信息详情
-    coze_chat_usage_t usage; // Token 消耗的详细信息
-} coze_chat_t;
-
-typedef struct {
-    int code;
-    const char *msg;
-    coze_chat_t data;
-    coze_response_t response;
-} coze_chat_create_response_t;
-
-typedef struct {
-    const char *api_token;
-    const char *api_base; // default: api.coze.cn
-
-    const char *conversation_id; // 会话 ID
-    const char *bot_id; // Bot ID
-    const char *user_id; // 用户 ID
-    coze_message_t *additional_messages; // 消息内容
-    int additional_messages_count; // 消息数量
-} coze_chat_create_request_t;
-
-// *** chat.create ***
-
-// *** chat.stream ***
-
-typedef struct {
-    const char *event;
-    // COZE_EVENT_TYPE_CONVERSATION_CHAT_CREATED, COZE_EVENT_TYPE_CONVERSATION_CHAT_IN_PROGRESS, COZE_EVENT_TYPE_CONVERSATION_CHAT_COMPLETED, COZE_EVENT_TYPE_CONVERSATION_CHAT_FAILED, COZE_EVENT_TYPE_CONVERSATION_CHAT_REQUIRES_ACTION, COZE_EVENT_TYPE_CONVERSATION_CHAT_CANCELED
-    coze_chat_t *chat; // 对话信息
-    coze_message_t *message; // 消息信息，可选
-} coze_chat_event_t;
-
-typedef struct {
-    int code;
-    const char *msg;
-    coze_response_t response;
-} coze_chat_stream_response_t;
-
-typedef struct {
-    const char *api_token;
-    const char *api_base; // default: api.coze.cn
-
-    const char *conversation_id; // 会话 ID
-    const char *bot_id; // Bot ID
-    const char *user_id; // 用户 ID
-    coze_message_t *additional_messages; // 消息内容
-    int additional_messages_count; // 消息数量
-    bool auto_save_history; // 是否自动保存历史
-
-    void (*on_event)(const coze_chat_event_t *event);
-} coze_chat_stream_request_t;
-
-// *** chat.stream ***
-
-// *** chat.retrieve ***
-
-typedef struct {
-    int code;
-    const char *msg;
-    coze_chat_t data;
-    coze_response_t response;
-} coze_chat_retrieve_response_t;
-
-typedef struct {
-    const char *api_token;
-    const char *api_base; // default: api.coze.cn
-
-    const char *conversation_id; // 会话 ID
-    const char *chat_id; // 对话 ID
-} coze_chat_retrieve_request_t;
-
-// *** chat.retrieve ***
-
-// *** chat.messages.list ***
-
-typedef struct {
-    coze_message_t *messages; // 消息列表
-    int messages_count; // 消息数量
-} coze_chat_messages_list_data_t;
-
-typedef struct {
-    int code;
-    const char *msg;
-    coze_chat_messages_list_data_t data;
-    coze_response_t response;
-} coze_chat_messages_list_response_t;
-
-typedef struct {
-    const char *api_token;
-    const char *api_base; // default: api.coze.cn
-
-    const char *conversation_id; // 会话 ID
-    const char *chat_id; // 对话 ID
-} coze_chat_messages_list_request_t;
-
-// *** chat.messages.list ***
-
-// *** chat.submit_tool_outputs_create ***
-
-typedef struct {
-    const char *tool_call_id; // 工具调用 ID
-    const char *output; // 工具输出
-} coze_tool_output_t;
-
-typedef struct {
-    int code;
-    const char *msg;
-    coze_chat_t data;
-    coze_response_t response;
-} coze_chat_submit_tool_outputs_create_response_t;
-
-typedef struct {
-    const char *api_token;
-    const char *api_base; // default: api.coze.cn
-
-    const char *conversation_id; // 会话 ID
-    const char *chat_id; // 对话 ID
-    coze_tool_output_t *tool_outputs; // 工具输出列表
-    int tool_outputs_count; // 工具输出数量
-} coze_chat_submit_tool_outputs_create_request_t;
-
-// *** chat.submit_tool_outputs_create ***
-
-// *** chat.cancel ***
-
-typedef struct {
-    int code;
-    const char *msg;
-    coze_chat_t data;
-    coze_response_t response;
-} coze_chat_cancel_response_t;
-
-typedef struct {
-    const char *api_token;
-    const char *api_base; // default: api.coze.cn
-
-    const char *conversation_id; // 会话 ID
-    const char *chat_id; // 对话 ID
-} coze_chat_cancel_request_t;
-
-// *** chat.cancel ***
-
 // *** files.upload ***
 
 typedef struct {
@@ -814,7 +429,6 @@ typedef struct {
     const char *api_base; // default: api.coze.cn
 
     const char *workflow_id; // 工作流 ID
-    const char *bot_id; // Bot ID
     bool is_async; // 是否异步执行
 } coze_workflows_runs_create_request_t;
 
@@ -849,7 +463,6 @@ typedef struct {
     const char *id; // 事件 ID
     const char *event;
     // COZE_WORKFLOW_EVENT_TYPE_MESSAGE, COZE_WORKFLOW_EVENT_TYPE_ERROR, COZE_WORKFLOW_EVENT_TYPE_DONE, COZE_WORKFLOW_EVENT_TYPE_INTERRUPT
-    coze_chat_t *chat; // 对话信息
     coze_workflow_event_message_t *message; // 消息信息，可选
     coze_workflow_event_interrupt_t *interrupt; // 中断控制信息
     coze_workflow_event_error_t *error; // 错误信息
@@ -866,7 +479,6 @@ typedef struct {
     const char *api_base; // default: api.coze.cn
 
     const char *workflow_id; // 工作流 ID
-    const char *bot_id; // Bot ID
 
     void (*on_event)(const coze_workflow_event_t *event);
 } coze_workflows_runs_stream_request_t;
@@ -886,7 +498,6 @@ typedef struct {
     const char *api_base; // default: api.coze.cn
 
     const char *workflow_id; // 工作流 ID
-    const char *bot_id; // Bot ID
 
     void (*on_event)(const coze_workflow_event_t *event);
 } coze_workflows_runs_resume_request_t;
@@ -991,39 +602,6 @@ coze_error_t coze_workspaces_list(const coze_workspaces_list_request_t *req, coz
 
 void coze_free_workspaces_list_response(coze_workspaces_list_response_t *resp);
 
-// bots
-
-// Create Bot
-// 创建 Bot
-coze_error_t coze_bots_create(const coze_bots_create_request_t *req, coze_bots_create_response_t *resp);
-
-void coze_free_bots_create_response(coze_bots_create_response_t *resp);
-
-// Update Bot
-// 更新 Bot
-coze_error_t coze_bots_update(const coze_bots_update_request_t *req, coze_bots_update_response_t *resp);
-
-void coze_free_bots_update_response(coze_bots_update_response_t *resp);
-
-// Publish Bot
-// 发布 Bot
-coze_error_t coze_bots_publish(const coze_bots_publish_request_t *req, coze_bots_publish_response_t *resp);
-
-void coze_free_bots_publish_response(coze_bots_publish_response_t *resp);
-
-// List Bots
-// 获取 Bot 列表
-coze_error_t coze_bots_list(const coze_bots_list_request_t *req, coze_bots_list_response_t *resp);
-
-void coze_free_bots_list_response(coze_bots_list_response_t *resp);
-
-// Retrieve Bot
-// 获取 Bot 信息
-coze_error_t coze_bots_retrieve(const coze_bots_retrieve_request_t *req, coze_bots_retrieve_response_t *resp);
-
-void coze_free_bots_retrieve_response(coze_bots_retrieve_response_t *resp);
-
-
 // conversations
 
 // Create Conversation
@@ -1076,48 +654,6 @@ coze_error_t coze_conversations_messages_delete(const coze_conversations_message
                                                 coze_conversations_messages_delete_response_t *resp);
 
 void coze_free_conversations_messages_delete_response(coze_conversations_messages_delete_response_t *resp);
-
-// Create Chat
-// 发起对话
-coze_error_t coze_chat_create(const coze_chat_create_request_t *req,
-                              coze_chat_create_response_t *resp);
-
-void coze_free_chat_create_response(coze_chat_create_response_t *resp);
-
-// Stream Chat
-// 流式对话
-coze_error_t coze_chat_stream(const coze_chat_stream_request_t *req,
-                              coze_chat_stream_response_t *resp);
-
-void coze_free_chat_stream_response(coze_chat_stream_response_t *resp);
-
-// Retrieve Chat
-// 获取对话信息
-coze_error_t coze_chat_retrieve(const coze_chat_retrieve_request_t *req,
-                                coze_chat_retrieve_response_t *resp);
-
-void coze_free_chat_retrieve_response(coze_chat_retrieve_response_t *resp);
-
-// List Chat Messages
-// 获取对话消息列表
-coze_error_t coze_chat_messages_list(const coze_chat_messages_list_request_t *req,
-                                     coze_chat_messages_list_response_t *resp);
-
-void coze_free_chat_messages_list_response(coze_chat_messages_list_response_t *resp);
-
-// Submit Chat Tool Outputs
-// 提交对话工具输出
-coze_error_t coze_chat_submit_tool_outputs_create(const coze_chat_submit_tool_outputs_create_request_t *req,
-                                                  coze_chat_submit_tool_outputs_create_response_t *resp);
-
-void coze_free_chat_submit_tool_outputs_create_response(coze_chat_submit_tool_outputs_create_response_t *resp);
-
-// Cancel Chat
-// 取消对话
-coze_error_t coze_chat_cancel(const coze_chat_cancel_request_t *req,
-                              coze_chat_cancel_response_t *resp);
-
-void coze_free_chat_cancel_response(coze_chat_cancel_response_t *resp);
 
 // files
 
