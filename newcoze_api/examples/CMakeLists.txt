@@ -1,0 +1,2 @@
+add_subdirectory(newcoze_workflows_runs_create)
+add_subdirectory(newcoze_workflows_runs_stream)

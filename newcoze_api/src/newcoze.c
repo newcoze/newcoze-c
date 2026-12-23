@@ -1,4 +1,4 @@
-#include "coze.h"
+#include "newcoze.h"
 
 #include <ctype.h>
 #include <curl/curl.h>
@@ -10,9 +10,7 @@
 
 #include "cJSON.h"
 
-#define COZE_DEFAULT_API_BASE "https://api.coze.cn"
-
-static char *coze_strdup(const char *s) {
+static char *newcoze_strdup(const char *s) {
     if (!s) return NULL;
     size_t n = strlen(s);
     char *copy = (char *)malloc(n + 1);
@@ -22,7 +20,9 @@ static char *coze_strdup(const char *s) {
 }
 
 static char *build_url(const char *api_base, const char *path) {
-    const char *base = (api_base && api_base[0] != '\0') ? api_base : COZE_DEFAULT_API_BASE;
+    /* The SDK does not embed any endpoint: the caller has to set api_base. */
+    if (!api_base || api_base[0] == '\0' || !path) return NULL;
+    const char *base = api_base;
     size_t base_len = strlen(base);
     while (base_len > 0 && base[base_len - 1] == '/') {
         base_len--;
@@ -38,21 +38,23 @@ static char *build_url(const char *api_base, const char *path) {
     return url;
 }
 
-void coze_free_response_header(coze_response_t *resp) {
+void newcoze_free_response_header(newcoze_response_t *resp) {
     if (!resp) return;
     free((void *)resp->logid);
     resp->logid = NULL;
+    free((void *)resp->msg);
+    resp->msg = NULL;
 }
 
-void coze_free_json_response(coze_json_response_t *resp) {
+void newcoze_free_json_response(newcoze_json_response_t *resp) {
     if (!resp) return;
     free((void *)resp->msg);
     free((void *)resp->raw_data_json);
-    coze_free_response_header(&resp->response);
+    newcoze_free_response_header(&resp->response);
     memset(resp, 0, sizeof(*resp));
 }
 
-void coze_free_workflows_runs_create_response(coze_workflows_runs_create_response_t *resp) {
+void newcoze_free_workflows_runs_create_response(newcoze_workflows_runs_create_response_t *resp) {
     if (!resp) return;
     free((void *)resp->msg);
     free((void *)resp->data);
@@ -60,17 +62,17 @@ void coze_free_workflows_runs_create_response(coze_workflows_runs_create_respons
     free((void *)resp->debug_url);
     free((void *)resp->interrupt_data.event_id);
     free((void *)resp->interrupt_data.data);
-    coze_free_response_header(&resp->response);
+    newcoze_free_response_header(&resp->response);
     memset(resp, 0, sizeof(*resp));
 }
 
-void coze_free_workflows_chat_clear_response(coze_workflows_chat_clear_response_t *resp) {
+void newcoze_free_workflows_chat_clear_response(newcoze_workflows_chat_clear_response_t *resp) {
     if (!resp) return;
     free((void *)resp->msg);
     free((void *)resp->id);
     free((void *)resp->conversation_id);
     free((void *)resp->workflow_id);
-    coze_free_response_header(&resp->response);
+    newcoze_free_response_header(&resp->response);
     memset(resp, 0, sizeof(*resp));
 }
 
@@ -93,7 +95,7 @@ static size_t write_memory_cb(void *contents, size_t size, size_t nmemb, void *u
 
 static size_t header_cb(char *buffer, size_t size, size_t nitems, void *userdata) {
     size_t total = size * nitems;
-    coze_response_t *resp = (coze_response_t *)userdata;
+    newcoze_response_t *resp = (newcoze_response_t *)userdata;
     if (!resp || total == 0) return total;
 
     char line[1024];
@@ -108,27 +110,55 @@ static size_t header_cb(char *buffer, size_t size, size_t nitems, void *userdata
         while (*end && *end != '\r' && *end != '\n') end++;
         *end = '\0';
         free((void *)resp->logid);
-        resp->logid = coze_strdup(val);
+        resp->logid = newcoze_strdup(val);
     }
     return total;
 }
 
-static coze_error_t make_http_request(
+/*
+ * Streaming endpoints answer with text/event-stream. When the server replies
+ * with a JSON error envelope instead (for example because the request was
+ * invalid), the body has to be recognised and reported as an API error rather
+ * than being silently parsed as an empty event stream.
+ */
+static newcoze_error_t detect_json_error_body(const char *body, newcoze_response_t *resp) {
+    if (!body || body[0] != '{') {
+        return NEWCOZE_OK;
+    }
+    cJSON *root = cJSON_Parse(body);
+    if (!root) {
+        return NEWCOZE_OK;
+    }
+    cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
+    cJSON *msg = cJSON_GetObjectItemCaseSensitive(root, "msg");
+    int code_value = cJSON_IsNumber(code) ? code->valueint : 0;
+    if (resp) {
+        resp->code = code_value;
+        if (cJSON_IsString(msg)) {
+            free((void *)resp->msg);
+            resp->msg = newcoze_strdup(msg->valuestring);
+        }
+    }
+    cJSON_Delete(root);
+    return code_value == 0 ? NEWCOZE_OK : NEWCOZE_ERROR_API;
+}
+
+static newcoze_error_t make_http_request(
     const char *api_base,
     const char *api_token,
     const char *path,
     const char *method,
     const char *json_body,
     struct memory_buf *out,
-    coze_response_t *coze_resp) {
-    if (!api_token || !path) return COZE_ERROR_INVALID_PARAM;
+    newcoze_response_t *newcoze_resp) {
+    if (!api_token || !path || !api_base || api_base[0] == '\0') return NEWCOZE_ERROR_INVALID_PARAM;
     CURL *curl = curl_easy_init();
-    if (!curl) return COZE_ERROR_NETWORK;
+    if (!curl) return NEWCOZE_ERROR_NETWORK;
 
     char *url = build_url(api_base, path);
     if (!url) {
         curl_easy_cleanup(curl);
-        return COZE_ERROR_MEMORY;
+        return NEWCOZE_ERROR_INVALID_PARAM;
     }
 
     size_t auth_len = strlen(api_token) + 32;
@@ -136,7 +166,7 @@ static coze_error_t make_http_request(
     if (!auth_header) {
         free(url);
         curl_easy_cleanup(curl);
-        return COZE_ERROR_MEMORY;
+        return NEWCOZE_ERROR_MEMORY;
     }
     snprintf(auth_header, auth_len, "Authorization: Bearer %s", api_token);
 
@@ -153,7 +183,7 @@ static coze_error_t make_http_request(
         free(url);
         curl_slist_free_all(headers);
         curl_easy_cleanup(curl);
-        return COZE_ERROR_MEMORY;
+        return NEWCOZE_ERROR_MEMORY;
     }
     out->data[0] = '\0';
 
@@ -162,7 +192,7 @@ static coze_error_t make_http_request(
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_memory_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)out);
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_cb);
-    curl_easy_setopt(curl, CURLOPT_HEADERDATA, (void *)coze_resp);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, (void *)newcoze_resp);
 
     if (strcmp(method, "POST") == 0) {
         curl_easy_setopt(curl, CURLOPT_POST, 1L);
@@ -181,16 +211,16 @@ static coze_error_t make_http_request(
         free(out->data);
         out->data = NULL;
         out->size = 0;
-        return COZE_ERROR_NETWORK;
+        return NEWCOZE_ERROR_NETWORK;
     }
-    return COZE_OK;
+    return NEWCOZE_OK;
 }
 
 struct sse_state {
     char *buf;
     size_t cap;
     size_t len;
-    coze_sse_callback_t cb;
+    newcoze_sse_callback_t cb;
     void *user_data;
 };
 
@@ -200,9 +230,22 @@ static void dispatch_sse_block(const struct sse_state *st, char *block) {
     const char *event = NULL;
     const char *data = NULL;
 
-    char *saveptr = NULL;
-    char *line = strtok_r(block, "\n", &saveptr);
-    while (line) {
+    /*
+     * Split the block into lines without relying on strtok_r, which is a POSIX
+     * extension and is not declared when the SDK is compiled in strict ISO C
+     * mode (-std=c99) or with a non-POSIX toolchain.
+     */
+    char *cursor = block;
+    while (cursor != NULL && *cursor != '\0') {
+        char *line = cursor;
+        char *line_end = strchr(cursor, '\n');
+        if (line_end != NULL) {
+            *line_end = '\0';
+            cursor = line_end + 1;
+        } else {
+            cursor = NULL;
+        }
+
         size_t l = strlen(line);
         if (l > 0 && line[l - 1] == '\r') line[l - 1] = '\0';
 
@@ -219,11 +262,10 @@ static void dispatch_sse_block(const struct sse_state *st, char *block) {
             while (*v == ' ') v++;
             data = v;
         }
-        line = strtok_r(NULL, "\n", &saveptr);
     }
 
     if (event || data) {
-        coze_sse_event_t ev;
+        newcoze_sse_event_t ev;
         ev.id = id ? id : "";
         ev.event = event ? event : "";
         ev.data_json = data ? data : "";
@@ -259,22 +301,22 @@ static size_t sse_write_cb(void *contents, size_t size, size_t nmemb, void *user
     return realsize;
 }
 
-static coze_error_t make_http_sse_request(
+static newcoze_error_t make_http_sse_request(
     const char *api_base,
     const char *api_token,
     const char *path,
     const char *json_body,
-    coze_sse_callback_t callback,
+    newcoze_sse_callback_t callback,
     void *user_data,
-    coze_response_t *coze_resp) {
-    if (!api_token || !path || !callback) return COZE_ERROR_INVALID_PARAM;
+    newcoze_response_t *newcoze_resp) {
+    if (!api_token || !path || !callback || !api_base || api_base[0] == '\0') return NEWCOZE_ERROR_INVALID_PARAM;
     CURL *curl = curl_easy_init();
-    if (!curl) return COZE_ERROR_NETWORK;
+    if (!curl) return NEWCOZE_ERROR_NETWORK;
 
     char *url = build_url(api_base, path);
     if (!url) {
         curl_easy_cleanup(curl);
-        return COZE_ERROR_MEMORY;
+        return NEWCOZE_ERROR_INVALID_PARAM;
     }
 
     size_t auth_len = strlen(api_token) + 32;
@@ -282,7 +324,7 @@ static coze_error_t make_http_sse_request(
     if (!auth_header) {
         free(url);
         curl_easy_cleanup(curl);
-        return COZE_ERROR_MEMORY;
+        return NEWCOZE_ERROR_MEMORY;
     }
     snprintf(auth_header, auth_len, "Authorization: Bearer %s", api_token);
 
@@ -305,10 +347,20 @@ static coze_error_t make_http_sse_request(
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, sse_write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)&st);
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_cb);
-    curl_easy_setopt(curl, CURLOPT_HEADERDATA, (void *)coze_resp);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, (void *)newcoze_resp);
 
     CURLcode res = curl_easy_perform(curl);
     if (st.buf && st.len > 0) {
+        newcoze_error_t json_err = detect_json_error_body(st.buf, newcoze_resp);
+        if (json_err != NEWCOZE_OK) {
+            /* The response was a JSON error envelope, not an event stream. */
+            free(st.buf);
+            free(auth_header);
+            free(url);
+            curl_slist_free_all(headers);
+            curl_easy_cleanup(curl);
+            return json_err;
+        }
         dispatch_sse_block(&st, st.buf);
     }
     free(st.buf);
@@ -317,28 +369,28 @@ static coze_error_t make_http_sse_request(
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
 
-    return res == CURLE_OK ? COZE_OK : COZE_ERROR_NETWORK;
+    return res == CURLE_OK ? NEWCOZE_OK : NEWCOZE_ERROR_NETWORK;
 }
 
-static coze_error_t parse_generic_json_response(const char *raw, coze_json_response_t *resp) {
+static newcoze_error_t parse_generic_json_response(const char *raw, newcoze_json_response_t *resp) {
     cJSON *root = cJSON_Parse(raw);
-    if (!root) return COZE_ERROR_API;
+    if (!root) return NEWCOZE_ERROR_API;
     cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
     cJSON *msg = cJSON_GetObjectItemCaseSensitive(root, "msg");
     cJSON *data = cJSON_GetObjectItemCaseSensitive(root, "data");
 
     resp->code = cJSON_IsNumber(code) ? code->valueint : 0;
-    resp->msg = cJSON_IsString(msg) ? coze_strdup(msg->valuestring) : coze_strdup("");
+    resp->msg = cJSON_IsString(msg) ? newcoze_strdup(msg->valuestring) : newcoze_strdup("");
     if (data) {
         resp->raw_data_json = cJSON_PrintUnformatted(data);
     }
     cJSON_Delete(root);
-    return resp->code == 0 ? COZE_OK : COZE_ERROR_API;
+    return resp->code == 0 ? NEWCOZE_OK : NEWCOZE_ERROR_API;
 }
 
-static coze_error_t parse_run_response(const char *raw, coze_workflows_runs_create_response_t *resp) {
+static newcoze_error_t parse_run_response(const char *raw, newcoze_workflows_runs_create_response_t *resp) {
     cJSON *root = cJSON_Parse(raw);
-    if (!root) return COZE_ERROR_API;
+    if (!root) return NEWCOZE_ERROR_API;
 
     cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
     cJSON *msg = cJSON_GetObjectItemCaseSensitive(root, "msg");
@@ -349,10 +401,10 @@ static coze_error_t parse_run_response(const char *raw, coze_workflows_runs_crea
     cJSON *interrupt = cJSON_GetObjectItemCaseSensitive(root, "interrupt_data");
 
     resp->code = cJSON_IsNumber(code) ? code->valueint : 0;
-    resp->msg = cJSON_IsString(msg) ? coze_strdup(msg->valuestring) : coze_strdup("");
-    if (cJSON_IsString(data)) resp->data = coze_strdup(data->valuestring);
-    if (cJSON_IsString(execute_id)) resp->execute_id = coze_strdup(execute_id->valuestring);
-    if (cJSON_IsString(debug_url)) resp->debug_url = coze_strdup(debug_url->valuestring);
+    resp->msg = cJSON_IsString(msg) ? newcoze_strdup(msg->valuestring) : newcoze_strdup("");
+    if (cJSON_IsString(data)) resp->data = newcoze_strdup(data->valuestring);
+    if (cJSON_IsString(execute_id)) resp->execute_id = newcoze_strdup(execute_id->valuestring);
+    if (cJSON_IsString(debug_url)) resp->debug_url = newcoze_strdup(debug_url->valuestring);
 
     if (cJSON_IsObject(usage)) {
         cJSON *ic = cJSON_GetObjectItemCaseSensitive(usage, "input_count");
@@ -366,13 +418,13 @@ static coze_error_t parse_run_response(const char *raw, coze_workflows_runs_crea
         cJSON *ev_id = cJSON_GetObjectItemCaseSensitive(interrupt, "event_id");
         cJSON *ev_type = cJSON_GetObjectItemCaseSensitive(interrupt, "type");
         cJSON *ev_data = cJSON_GetObjectItemCaseSensitive(interrupt, "data");
-        if (cJSON_IsString(ev_id)) resp->interrupt_data.event_id = coze_strdup(ev_id->valuestring);
+        if (cJSON_IsString(ev_id)) resp->interrupt_data.event_id = newcoze_strdup(ev_id->valuestring);
         if (cJSON_IsNumber(ev_type)) resp->interrupt_data.type = ev_type->valueint;
-        if (cJSON_IsString(ev_data)) resp->interrupt_data.data = coze_strdup(ev_data->valuestring);
+        if (cJSON_IsString(ev_data)) resp->interrupt_data.data = newcoze_strdup(ev_data->valuestring);
     }
 
     cJSON_Delete(root);
-    return resp->code == 0 ? COZE_OK : COZE_ERROR_API;
+    return resp->code == 0 ? NEWCOZE_OK : NEWCOZE_ERROR_API;
 }
 
 static void add_parameters_field(cJSON *root, const char *parameters_json) {
@@ -386,10 +438,10 @@ static void add_parameters_field(cJSON *root, const char *parameters_json) {
 }
 
 /* 1. GET /v1/workflows */
-coze_error_t coze_workflows_list(
-    const coze_workflows_list_request_t *req,
-    coze_json_response_t *resp) {
-    if (!req || !resp || !req->api_token) return COZE_ERROR_INVALID_PARAM;
+newcoze_error_t newcoze_workflows_list(
+    const newcoze_workflows_list_request_t *req,
+    newcoze_json_response_t *resp) {
+    if (!req || !resp || !req->api_token) return NEWCOZE_ERROR_INVALID_PARAM;
     memset(resp, 0, sizeof(*resp));
 
     char path[512];
@@ -397,25 +449,22 @@ coze_error_t coze_workflows_list(
     int page_size = req->page_size > 0 ? req->page_size : 20;
     int n = snprintf(path, sizeof(path), "/v1/workflows?page_num=%d&page_size=%d", page_num, page_size);
     if (req->workflow_mode && req->workflow_mode[0] != '\0') {
-        n += snprintf(path + n, sizeof(path) - (size_t)n, "&workflow_mode=%s", req->workflow_mode);
-    }
-    if (req->publish_status && req->publish_status[0] != '\0') {
-        snprintf(path + n, sizeof(path) - (size_t)n, "&publish_status=%s", req->publish_status);
+        snprintf(path + n, sizeof(path) - (size_t)n, "&workflow_mode=%s", req->workflow_mode);
     }
 
     struct memory_buf buf;
-    coze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
-    if (err != COZE_OK) return err;
+    newcoze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
+    if (err != NEWCOZE_OK) return err;
     err = parse_generic_json_response(buf.data, resp);
     free(buf.data);
     return err;
 }
 
 /* 2. GET /v1/workflows/:workflow_id */
-coze_error_t coze_workflows_retrieve(
-    const coze_workflows_retrieve_request_t *req,
-    coze_json_response_t *resp) {
-    if (!req || !resp || !req->api_token || !req->workflow_id) return COZE_ERROR_INVALID_PARAM;
+newcoze_error_t newcoze_workflows_retrieve(
+    const newcoze_workflows_retrieve_request_t *req,
+    newcoze_json_response_t *resp) {
+    if (!req || !resp || !req->api_token || !req->workflow_id) return NEWCOZE_ERROR_INVALID_PARAM;
     memset(resp, 0, sizeof(*resp));
 
     char path[512];
@@ -428,18 +477,18 @@ coze_error_t coze_workflows_retrieve(
         req->is_debug ? "true" : "false");
 
     struct memory_buf buf;
-    coze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
-    if (err != COZE_OK) return err;
+    newcoze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
+    if (err != NEWCOZE_OK) return err;
     err = parse_generic_json_response(buf.data, resp);
     free(buf.data);
     return err;
 }
 
 /* 3. POST /v1/workflows/run */
-coze_error_t coze_workflows_runs_create(
-    const coze_workflows_runs_create_request_t *req,
-    coze_workflows_runs_create_response_t *resp) {
-    if (!req || !resp || !req->api_token || !req->workflow_id) return COZE_ERROR_INVALID_PARAM;
+newcoze_error_t newcoze_workflows_runs_create(
+    const newcoze_workflows_runs_create_request_t *req,
+    newcoze_workflows_runs_create_response_t *resp) {
+    if (!req || !resp || !req->api_token || !req->workflow_id) return NEWCOZE_ERROR_INVALID_PARAM;
     memset(resp, 0, sizeof(*resp));
 
     cJSON *body = cJSON_CreateObject();
@@ -453,9 +502,9 @@ coze_error_t coze_workflows_runs_create(
     cJSON_Delete(body);
 
     struct memory_buf buf;
-    coze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/workflows/run", "POST", json_str, &buf, &resp->response);
+    newcoze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/workflows/run", "POST", json_str, &buf, &resp->response);
     free(json_str);
-    if (err != COZE_OK) return err;
+    if (err != NEWCOZE_OK) return err;
 
     err = parse_run_response(buf.data, resp);
     free(buf.data);
@@ -463,12 +512,12 @@ coze_error_t coze_workflows_runs_create(
 }
 
 /* 4. POST /v1/workflows/stream_run */
-coze_error_t coze_workflows_runs_stream(
-    const coze_workflows_runs_create_request_t *req,
-    coze_sse_callback_t callback,
+newcoze_error_t newcoze_workflows_runs_stream(
+    const newcoze_workflows_runs_create_request_t *req,
+    newcoze_sse_callback_t callback,
     void *user_data,
-    coze_response_t *resp) {
-    if (!req || !req->api_token || !req->workflow_id || !callback) return COZE_ERROR_INVALID_PARAM;
+    newcoze_response_t *resp) {
+    if (!req || !req->api_token || !req->workflow_id || !callback) return NEWCOZE_ERROR_INVALID_PARAM;
     if (resp) memset(resp, 0, sizeof(*resp));
 
     cJSON *body = cJSON_CreateObject();
@@ -480,17 +529,17 @@ coze_error_t coze_workflows_runs_stream(
     char *json_str = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
 
-    coze_error_t err = make_http_sse_request(req->api_base, req->api_token, "/v1/workflows/stream_run", json_str, callback, user_data, resp);
+    newcoze_error_t err = make_http_sse_request(req->api_base, req->api_token, "/v1/workflows/stream_run", json_str, callback, user_data, resp);
     free(json_str);
     return err;
 }
 
 /* 5. POST /v1/workflows/resume */
-coze_error_t coze_workflows_runs_resume(
-    const coze_workflows_runs_resume_request_t *req,
-    coze_workflows_runs_create_response_t *resp) {
+newcoze_error_t newcoze_workflows_runs_resume(
+    const newcoze_workflows_runs_resume_request_t *req,
+    newcoze_workflows_runs_create_response_t *resp) {
     if (!req || !resp || !req->api_token || !req->workflow_id || !req->event_id || !req->resume_data) {
-        return COZE_ERROR_INVALID_PARAM;
+        return NEWCOZE_ERROR_INVALID_PARAM;
     }
     memset(resp, 0, sizeof(*resp));
 
@@ -503,9 +552,9 @@ coze_error_t coze_workflows_runs_resume(
     cJSON_Delete(body);
 
     struct memory_buf buf;
-    coze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/workflows/resume", "POST", json_str, &buf, &resp->response);
+    newcoze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/workflows/resume", "POST", json_str, &buf, &resp->response);
     free(json_str);
-    if (err != COZE_OK) return err;
+    if (err != NEWCOZE_OK) return err;
 
     err = parse_run_response(buf.data, resp);
     free(buf.data);
@@ -513,13 +562,13 @@ coze_error_t coze_workflows_runs_resume(
 }
 
 /* 6. POST /v1/workflows/stream_resume */
-coze_error_t coze_workflows_runs_stream_resume(
-    const coze_workflows_runs_resume_request_t *req,
-    coze_sse_callback_t callback,
+newcoze_error_t newcoze_workflows_runs_stream_resume(
+    const newcoze_workflows_runs_resume_request_t *req,
+    newcoze_sse_callback_t callback,
     void *user_data,
-    coze_response_t *resp) {
+    newcoze_response_t *resp) {
     if (!req || !req->api_token || !req->workflow_id || !req->event_id || !req->resume_data || !callback) {
-        return COZE_ERROR_INVALID_PARAM;
+        return NEWCOZE_ERROR_INVALID_PARAM;
     }
     if (resp) memset(resp, 0, sizeof(*resp));
 
@@ -531,17 +580,17 @@ coze_error_t coze_workflows_runs_stream_resume(
     char *json_str = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
 
-    coze_error_t err = make_http_sse_request(req->api_base, req->api_token, "/v1/workflows/stream_resume", json_str, callback, user_data, resp);
+    newcoze_error_t err = make_http_sse_request(req->api_base, req->api_token, "/v1/workflows/stream_resume", json_str, callback, user_data, resp);
     free(json_str);
     return err;
 }
 
 /* 7. GET /v1/workflows/:workflow_id/run_histories/:execute_id */
-coze_error_t coze_workflows_runs_history(
-    const coze_workflows_runs_history_request_t *req,
-    coze_json_response_t *resp) {
+newcoze_error_t newcoze_workflows_runs_history(
+    const newcoze_workflows_runs_history_request_t *req,
+    newcoze_json_response_t *resp) {
     if (!req || !resp || !req->api_token || !req->workflow_id || !req->execute_id) {
-        return COZE_ERROR_INVALID_PARAM;
+        return NEWCOZE_ERROR_INVALID_PARAM;
     }
     memset(resp, 0, sizeof(*resp));
 
@@ -549,21 +598,21 @@ coze_error_t coze_workflows_runs_history(
     snprintf(path, sizeof(path), "/v1/workflows/%s/run_histories/%s", req->workflow_id, req->execute_id);
 
     struct memory_buf buf;
-    coze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
-    if (err != COZE_OK) return err;
+    newcoze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
+    if (err != NEWCOZE_OK) return err;
     err = parse_generic_json_response(buf.data, resp);
     free(buf.data);
     return err;
 }
 
 /* 8. POST /v1/workflows/chat */
-coze_error_t coze_workflows_chat_stream(
-    const coze_workflows_chat_stream_request_t *req,
-    coze_sse_callback_t callback,
+newcoze_error_t newcoze_workflows_chat_stream(
+    const newcoze_workflows_chat_stream_request_t *req,
+    newcoze_sse_callback_t callback,
     void *user_data,
-    coze_response_t *resp) {
+    newcoze_response_t *resp) {
     if (!req || !req->api_token || !req->workflow_id || !req->message_content || !callback) {
-        return COZE_ERROR_INVALID_PARAM;
+        return NEWCOZE_ERROR_INVALID_PARAM;
     }
     if (resp) memset(resp, 0, sizeof(*resp));
 
@@ -589,16 +638,16 @@ coze_error_t coze_workflows_chat_stream(
     char *json_str = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
 
-    coze_error_t err = make_http_sse_request(req->api_base, req->api_token, "/v1/workflows/chat", json_str, callback, user_data, resp);
+    newcoze_error_t err = make_http_sse_request(req->api_base, req->api_token, "/v1/workflows/chat", json_str, callback, user_data, resp);
     free(json_str);
     return err;
 }
 
 /* 9. POST /v1/workflows/chat/clear */
-coze_error_t coze_workflows_chat_clear(
-    const coze_workflows_chat_clear_request_t *req,
-    coze_workflows_chat_clear_response_t *resp) {
-    if (!req || !resp || !req->api_token || !req->conversation_id) return COZE_ERROR_INVALID_PARAM;
+newcoze_error_t newcoze_workflows_chat_clear(
+    const newcoze_workflows_chat_clear_request_t *req,
+    newcoze_workflows_chat_clear_response_t *resp) {
+    if (!req || !resp || !req->api_token || !req->conversation_id) return NEWCOZE_ERROR_INVALID_PARAM;
     memset(resp, 0, sizeof(*resp));
 
     cJSON *body = cJSON_CreateObject();
@@ -610,36 +659,36 @@ coze_error_t coze_workflows_chat_clear(
     cJSON_Delete(body);
 
     struct memory_buf buf;
-    coze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/workflows/chat/clear", "POST", json_str, &buf, &resp->response);
+    newcoze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/workflows/chat/clear", "POST", json_str, &buf, &resp->response);
     free(json_str);
-    if (err != COZE_OK) return err;
+    if (err != NEWCOZE_OK) return err;
 
     cJSON *root = cJSON_Parse(buf.data);
     free(buf.data);
-    if (!root) return COZE_ERROR_API;
+    if (!root) return NEWCOZE_ERROR_API;
 
     cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
     cJSON *msg = cJSON_GetObjectItemCaseSensitive(root, "msg");
     cJSON *data = cJSON_GetObjectItemCaseSensitive(root, "data");
     resp->code = cJSON_IsNumber(code) ? code->valueint : 0;
-    resp->msg = cJSON_IsString(msg) ? coze_strdup(msg->valuestring) : coze_strdup("");
+    resp->msg = cJSON_IsString(msg) ? newcoze_strdup(msg->valuestring) : newcoze_strdup("");
     if (cJSON_IsObject(data)) {
         cJSON *id = cJSON_GetObjectItemCaseSensitive(data, "id");
         cJSON *cid = cJSON_GetObjectItemCaseSensitive(data, "conversation_id");
         cJSON *wid = cJSON_GetObjectItemCaseSensitive(data, "workflow_id");
-        if (cJSON_IsString(id)) resp->id = coze_strdup(id->valuestring);
-        if (cJSON_IsString(cid)) resp->conversation_id = coze_strdup(cid->valuestring);
-        if (cJSON_IsString(wid)) resp->workflow_id = coze_strdup(wid->valuestring);
+        if (cJSON_IsString(id)) resp->id = newcoze_strdup(id->valuestring);
+        if (cJSON_IsString(cid)) resp->conversation_id = newcoze_strdup(cid->valuestring);
+        if (cJSON_IsString(wid)) resp->workflow_id = newcoze_strdup(wid->valuestring);
     }
     cJSON_Delete(root);
-    return resp->code == 0 ? COZE_OK : COZE_ERROR_API;
+    return resp->code == 0 ? NEWCOZE_OK : NEWCOZE_ERROR_API;
 }
 
 /* 10. GET /v1/datasets */
-coze_error_t coze_datasets_list(
-    const coze_datasets_list_request_t *req,
-    coze_json_response_t *resp) {
-    if (!req || !resp || !req->api_token) return COZE_ERROR_INVALID_PARAM;
+newcoze_error_t newcoze_datasets_list(
+    const newcoze_datasets_list_request_t *req,
+    newcoze_json_response_t *resp) {
+    if (!req || !resp || !req->api_token) return NEWCOZE_ERROR_INVALID_PARAM;
     memset(resp, 0, sizeof(*resp));
 
     char path[512];
@@ -654,19 +703,19 @@ coze_error_t coze_datasets_list(
     }
 
     struct memory_buf buf;
-    coze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
-    if (err != COZE_OK) return err;
+    newcoze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
+    if (err != NEWCOZE_OK) return err;
     err = parse_generic_json_response(buf.data, resp);
     free(buf.data);
     return err;
 }
 
 /* 11. POST /v1/datasets/retrieve */
-coze_error_t coze_datasets_retrieve(
-    const coze_datasets_retrieve_request_t *req,
-    coze_json_response_t *resp) {
+newcoze_error_t newcoze_datasets_retrieve(
+    const newcoze_datasets_retrieve_request_t *req,
+    newcoze_json_response_t *resp) {
     if (!req || !resp || !req->api_token || !req->dataset_ids || req->dataset_id_count == 0 || !req->query) {
-        return COZE_ERROR_INVALID_PARAM;
+        return NEWCOZE_ERROR_INVALID_PARAM;
     }
     memset(resp, 0, sizeof(*resp));
 
@@ -683,20 +732,13 @@ coze_error_t coze_datasets_retrieve(
     if (req->top_k > 0) cJSON_AddNumberToObject(body, "top_k", req->top_k);
     if (req->min_score >= 0.0) cJSON_AddNumberToObject(body, "min_score", req->min_score);
     if (req->enable_rerank) cJSON_AddBoolToObject(body, "enable_rerank", true);
-    if (req->document_ids && req->document_id_count > 0) {
-        cJSON *doc_arr = cJSON_CreateArray();
-        for (size_t i = 0; i < req->document_id_count; i++) {
-            cJSON_AddItemToArray(doc_arr, cJSON_CreateString(req->document_ids[i]));
-        }
-        cJSON_AddItemToObject(body, "document_ids", doc_arr);
-    }
     char *json_str = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
 
     struct memory_buf buf;
-    coze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/datasets/retrieve", "POST", json_str, &buf, &resp->response);
+    newcoze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/datasets/retrieve", "POST", json_str, &buf, &resp->response);
     free(json_str);
-    if (err != COZE_OK) return err;
+    if (err != NEWCOZE_OK) return err;
     err = parse_generic_json_response(buf.data, resp);
     free(buf.data);
     return err;
