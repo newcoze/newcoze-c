@@ -166,25 +166,38 @@ typedef struct {
     const char *api_token;
     const char *api_base; /* required: the SDK embeds no endpoint */
     const char *name; /* optional */
-    int format_type;  /* -1 to omit; 0=text, 1=table, 2=image */
     int page_num;     /* optional, default 1 */
     int page_size;    /* optional, default 20 */
 } newcoze_datasets_list_request_t;
+
+typedef struct {
+    const char *dataset_id; /* required, numeric string */
+    const char *version;    /* optional: NULL or "" to omit (defaults to latest); "latest" or "vX.Y.Z" */
+} newcoze_dataset_ref_t;
 
 /* 11. POST /v1/datasets/retrieve */
 typedef struct {
     const char *api_token;
     const char *api_base; /* required: the SDK embeds no endpoint */
-    const char **dataset_ids;
-    size_t dataset_id_count;
+    const newcoze_dataset_ref_t *datasets;
+    size_t dataset_count;      /* 1..20 */
     const char *query;
-    const char *search_type; /* optional: "semantic" | "full_text" | "hybrid" */
-    int top_k;               /* <= 0 to omit */
-    double min_score;        /* < 0 to omit */
+    const char *search_type; /* optional: "hybrid"(default) | "semantic" | "full_text" */
+    int top_k;               /* <= 0 to omit (server default 5, max 50) */
+    double min_score;        /* < 0 to omit (server default 0.0); non-zero requires semantic(no rerank) or enable_rerank */
     bool enable_rerank;
 } newcoze_datasets_retrieve_request_t;
 
-/* API Functions (11 endpoints) */
+/* 12. GET /v1/datasets/{dataset_id}/versions */
+typedef struct {
+    const char *api_token;
+    const char *api_base;    /* required */
+    const char *dataset_id;  /* required, digits only */
+    int page_num;            /* optional, default 1 */
+    int page_size;           /* optional, default 20 */
+} newcoze_datasets_versions_request_t;
+
+/* API Functions (12 endpoints) */
 newcoze_error_t newcoze_workflows_list(
     const newcoze_workflows_list_request_t *req,
     newcoze_json_response_t *resp);
@@ -233,6 +246,10 @@ newcoze_error_t newcoze_datasets_list(
 
 newcoze_error_t newcoze_datasets_retrieve(
     const newcoze_datasets_retrieve_request_t *req,
+    newcoze_json_response_t *resp);
+
+newcoze_error_t newcoze_datasets_versions(
+    const newcoze_datasets_versions_request_t *req,
     newcoze_json_response_t *resp);
 
 /* Memory cleanup helpers */

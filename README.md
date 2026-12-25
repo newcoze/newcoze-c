@@ -30,7 +30,7 @@ newcoze_workflows_runs_create_request_t req = {
 };
 ```
 
-## Supported Endpoints (11)
+## Supported Endpoints (12)
 
 | Endpoint | Function |
 |---|---|
@@ -45,6 +45,7 @@ newcoze_workflows_runs_create_request_t req = {
 | `POST /v1/workflows/chat/clear` | `newcoze_workflows_chat_clear` |
 | `GET /v1/datasets` | `newcoze_datasets_list` |
 | `POST /v1/datasets/retrieve` | `newcoze_datasets_retrieve` |
+| `GET /v1/datasets/:dataset_id/versions` | `newcoze_datasets_versions` |
 
 ## Streaming
 
@@ -86,3 +87,37 @@ Every response owns heap allocations; release them with the matching helper:
 
 Runnable examples live under [`newcoze_api/examples/`](./newcoze_api/examples); they read
 `NEWCOZE_API_BASE` and `NEWCOZE_API_TOKEN` from the environment.
+
+## Knowledge Retrieval Example
+
+`version` is optional (`"latest"` by default, or a released `"vX.Y.Z"` selector; `"draft"` is rejected by OpenAPI):
+
+```c
+newcoze_dataset_ref_t refs[] = {
+    {.dataset_id = "1000001", .version = "latest"},
+};
+newcoze_datasets_retrieve_request_t req = {
+    .api_token = getenv("NEWCOZE_API_TOKEN"),
+    .api_base  = getenv("NEWCOZE_API_BASE"),
+    .datasets = refs,
+    .dataset_count = 1,
+    .query = "hello",
+    .search_type = "hybrid",
+    .top_k = 5,
+    .min_score = -1, /* omit -> server default 0 */
+};
+newcoze_json_response_t resp = {0};
+newcoze_datasets_retrieve(&req, &resp);
+newcoze_free_json_response(&resp);
+
+newcoze_datasets_versions_request_t vreq = {
+    .api_token = getenv("NEWCOZE_API_TOKEN"),
+    .api_base  = getenv("NEWCOZE_API_BASE"),
+    .dataset_id = "1000001",
+    .page_num = 1,
+    .page_size = 20,
+};
+newcoze_json_response_t vresp = {0};
+newcoze_datasets_versions(&vreq, &vresp);
+newcoze_free_json_response(&vresp);
+```

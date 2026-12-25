@@ -698,9 +698,6 @@ newcoze_error_t newcoze_datasets_list(
     if (req->name && req->name[0] != '\0') {
         n += snprintf(path + n, sizeof(path) - (size_t)n, "&name=%s", req->name);
     }
-    if (req->format_type >= 0) {
-        snprintf(path + n, sizeof(path) - (size_t)n, "&format_type=%d", req->format_type);
-    }
 
     struct memory_buf buf;
     newcoze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
@@ -714,17 +711,29 @@ newcoze_error_t newcoze_datasets_list(
 newcoze_error_t newcoze_datasets_retrieve(
     const newcoze_datasets_retrieve_request_t *req,
     newcoze_json_response_t *resp) {
-    if (!req || !resp || !req->api_token || !req->dataset_ids || req->dataset_id_count == 0 || !req->query) {
+    if (!req || !resp || !req->api_token || !req->datasets || req->dataset_count == 0 ||
+        req->dataset_count > 20 || !req->query || req->query[0] == '\0') {
         return NEWCOZE_ERROR_INVALID_PARAM;
     }
     memset(resp, 0, sizeof(*resp));
 
     cJSON *body = cJSON_CreateObject();
     cJSON *ds_arr = cJSON_CreateArray();
-    for (size_t i = 0; i < req->dataset_id_count; i++) {
-        cJSON_AddItemToArray(ds_arr, cJSON_CreateString(req->dataset_ids[i]));
+    for (size_t i = 0; i < req->dataset_count; i++) {
+        const char *id = req->datasets[i].dataset_id;
+        if (!id || id[0] == '\0') {
+            cJSON_Delete(ds_arr);
+            cJSON_Delete(body);
+            return NEWCOZE_ERROR_INVALID_PARAM;
+        }
+        cJSON *item = cJSON_CreateObject();
+        cJSON_AddStringToObject(item, "dataset_id", id);
+        if (req->datasets[i].version && req->datasets[i].version[0] != '\0') {
+            cJSON_AddStringToObject(item, "version", req->datasets[i].version);
+        }
+        cJSON_AddItemToArray(ds_arr, item);
     }
-    cJSON_AddItemToObject(body, "dataset_ids", ds_arr);
+    cJSON_AddItemToObject(body, "datasets", ds_arr);
     cJSON_AddStringToObject(body, "query", req->query);
     if (req->search_type && req->search_type[0] != '\0') {
         cJSON_AddStringToObject(body, "search_type", req->search_type);
@@ -738,6 +747,34 @@ newcoze_error_t newcoze_datasets_retrieve(
     struct memory_buf buf;
     newcoze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/datasets/retrieve", "POST", json_str, &buf, &resp->response);
     free(json_str);
+    if (err != NEWCOZE_OK) return err;
+    err = parse_generic_json_response(buf.data, resp);
+    free(buf.data);
+    return err;
+}
+
+/* 12. GET /v1/datasets/{dataset_id}/versions */
+newcoze_error_t newcoze_datasets_versions(
+    const newcoze_datasets_versions_request_t *req,
+    newcoze_json_response_t *resp) {
+    if (!req || !resp || !req->api_token || !req->dataset_id || req->dataset_id[0] == '\0') {
+        return NEWCOZE_ERROR_INVALID_PARAM;
+    }
+    /* 纯数字校验，防止 path 注入或越界遍历其他资源路径 */
+    for (const char *p = req->dataset_id; *p; p++) {
+        if (*p < '0' || *p > '9') return NEWCOZE_ERROR_INVALID_PARAM;
+    }
+    memset(resp, 0, sizeof(*resp));
+
+    char path[512];
+    int page_num = req->page_num > 0 ? req->page_num : 1;
+    int page_size = req->page_size > 0 ? req->page_size : 20;
+    int n = snprintf(path, sizeof(path), "/v1/datasets/%s/versions?page_num=%d&page_size=%d",
+                     req->dataset_id, page_num, page_size);
+    if (n < 0 || (size_t)n >= sizeof(path)) return NEWCOZE_ERROR_INVALID_PARAM;
+
+    struct memory_buf buf;
+    newcoze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
     if (err != NEWCOZE_OK) return err;
     err = parse_generic_json_response(buf.data, resp);
     free(buf.data);
