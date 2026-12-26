@@ -44,7 +44,7 @@ newcoze_workflows_runs_create_request_t req = {
 | `POST /v1/workflows/chat` | `newcoze_workflows_chat_stream` |
 | `POST /v1/workflows/chat/clear` | `newcoze_workflows_chat_clear` |
 | `GET /v1/datasets` | `newcoze_datasets_list` |
-| `POST /v1/datasets/retrieve` | `newcoze_datasets_retrieve` |
+| `POST /v1/datasets/retrieval` | `newcoze_datasets_retrieve` |
 | `GET /v1/datasets/:dataset_id/versions` | `newcoze_datasets_versions` |
 
 ## Streaming
@@ -93,18 +93,15 @@ Runnable examples live under [`newcoze_api/examples/`](./newcoze_api/examples); 
 `version` is optional (`"latest"` by default, or a released `"vX.Y.Z"` selector; `"draft"` is rejected by OpenAPI):
 
 ```c
-newcoze_dataset_ref_t refs[] = {
-    {.dataset_id = "1000001", .version = "latest"},
-};
 newcoze_datasets_retrieve_request_t req = {
     .api_token = getenv("NEWCOZE_API_TOKEN"),
     .api_base  = getenv("NEWCOZE_API_BASE"),
-    .datasets = refs,
-    .dataset_count = 1,
+    .knowledge_id = "1000001",
+    .version = "latest",
     .query = "hello",
     .search_type = "hybrid",
     .top_k = 5,
-    .min_score = -1, /* omit -> server default 0 */
+    .score_threshold = -1, /* omit -> server default 0 */
 };
 newcoze_json_response_t resp = {0};
 newcoze_datasets_retrieve(&req, &resp);

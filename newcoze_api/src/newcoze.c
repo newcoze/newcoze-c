@@ -377,12 +377,28 @@ static newcoze_error_t parse_generic_json_response(const char *raw, newcoze_json
     if (!root) return NEWCOZE_ERROR_API;
     cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
     cJSON *msg = cJSON_GetObjectItemCaseSensitive(root, "msg");
+    cJSON *err_code = cJSON_GetObjectItemCaseSensitive(root, "error_code");
+    cJSON *err_msg = cJSON_GetObjectItemCaseSensitive(root, "error_msg");
     cJSON *data = cJSON_GetObjectItemCaseSensitive(root, "data");
 
-    resp->code = cJSON_IsNumber(code) ? code->valueint : 0;
-    resp->msg = cJSON_IsString(msg) ? newcoze_strdup(msg->valuestring) : newcoze_strdup("");
+    if (cJSON_IsNumber(code)) {
+        resp->code = code->valueint;
+    } else if (cJSON_IsNumber(err_code)) {
+        resp->code = err_code->valueint;
+    } else {
+        resp->code = 0;
+    }
+    if (cJSON_IsString(msg)) {
+        resp->msg = newcoze_strdup(msg->valuestring);
+    } else if (cJSON_IsString(err_msg)) {
+        resp->msg = newcoze_strdup(err_msg->valuestring);
+    } else {
+        resp->msg = newcoze_strdup("");
+    }
     if (data) {
         resp->raw_data_json = cJSON_PrintUnformatted(data);
+    } else {
+        resp->raw_data_json = cJSON_PrintUnformatted(root);
     }
     cJSON_Delete(root);
     return resp->code == 0 ? NEWCOZE_OK : NEWCOZE_ERROR_API;
@@ -707,45 +723,40 @@ newcoze_error_t newcoze_datasets_list(
     return err;
 }
 
-/* 11. POST /v1/datasets/retrieve */
+/* 11. POST /v1/datasets/retrieval (Dify External Knowledge API + Version) */
 newcoze_error_t newcoze_datasets_retrieve(
     const newcoze_datasets_retrieve_request_t *req,
     newcoze_json_response_t *resp) {
-    if (!req || !resp || !req->api_token || !req->datasets || req->dataset_count == 0 ||
-        req->dataset_count > 20 || !req->query || req->query[0] == '\0') {
+    if (!req || !resp || !req->api_token || !req->knowledge_id || req->knowledge_id[0] == '\0' ||
+        !req->query || req->query[0] == '\0') {
+        return NEWCOZE_ERROR_INVALID_PARAM;
+    }
+    if (req->version && strcmp(req->version, "draft") == 0) {
         return NEWCOZE_ERROR_INVALID_PARAM;
     }
     memset(resp, 0, sizeof(*resp));
 
     cJSON *body = cJSON_CreateObject();
-    cJSON *ds_arr = cJSON_CreateArray();
-    for (size_t i = 0; i < req->dataset_count; i++) {
-        const char *id = req->datasets[i].dataset_id;
-        if (!id || id[0] == '\0') {
-            cJSON_Delete(ds_arr);
-            cJSON_Delete(body);
-            return NEWCOZE_ERROR_INVALID_PARAM;
-        }
-        cJSON *item = cJSON_CreateObject();
-        cJSON_AddStringToObject(item, "dataset_id", id);
-        if (req->datasets[i].version && req->datasets[i].version[0] != '\0') {
-            cJSON_AddStringToObject(item, "version", req->datasets[i].version);
-        }
-        cJSON_AddItemToArray(ds_arr, item);
+    cJSON_AddStringToObject(body, "knowledge_id", req->knowledge_id);
+    if (req->version && req->version[0] != '\0') {
+        cJSON_AddStringToObject(body, "version", req->version);
     }
-    cJSON_AddItemToObject(body, "datasets", ds_arr);
     cJSON_AddStringToObject(body, "query", req->query);
+    if (req->top_k > 0 || req->score_threshold >= 0.0) {
+        cJSON *rs = cJSON_CreateObject();
+        if (req->top_k > 0) cJSON_AddNumberToObject(rs, "top_k", req->top_k);
+        if (req->score_threshold >= 0.0) cJSON_AddNumberToObject(rs, "score_threshold", req->score_threshold);
+        cJSON_AddItemToObject(body, "retrieval_setting", rs);
+    }
     if (req->search_type && req->search_type[0] != '\0') {
         cJSON_AddStringToObject(body, "search_type", req->search_type);
     }
-    if (req->top_k > 0) cJSON_AddNumberToObject(body, "top_k", req->top_k);
-    if (req->min_score >= 0.0) cJSON_AddNumberToObject(body, "min_score", req->min_score);
     if (req->enable_rerank) cJSON_AddBoolToObject(body, "enable_rerank", true);
     char *json_str = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
 
     struct memory_buf buf;
-    newcoze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/datasets/retrieve", "POST", json_str, &buf, &resp->response);
+    newcoze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/datasets/retrieval", "POST", json_str, &buf, &resp->response);
     free(json_str);
     if (err != NEWCOZE_OK) return err;
     err = parse_generic_json_response(buf.data, resp);

@@ -170,21 +170,16 @@ typedef struct {
     int page_size;    /* optional, default 20 */
 } newcoze_datasets_list_request_t;
 
-typedef struct {
-    const char *dataset_id; /* required, numeric string */
-    const char *version;    /* optional: NULL or "" to omit (defaults to latest); "latest" or "vX.Y.Z" */
-} newcoze_dataset_ref_t;
-
-/* 11. POST /v1/datasets/retrieve */
+/* 11. POST /v1/datasets/retrieval (Dify External Knowledge API + Version) */
 typedef struct {
     const char *api_token;
-    const char *api_base; /* required: the SDK embeds no endpoint */
-    const newcoze_dataset_ref_t *datasets;
-    size_t dataset_count;      /* 1..20 */
-    const char *query;
-    const char *search_type; /* optional: "hybrid"(default) | "semantic" | "full_text" */
-    int top_k;               /* <= 0 to omit (server default 5, max 50) */
-    double min_score;        /* < 0 to omit (server default 0.0); non-zero requires semantic(no rerank) or enable_rerank */
+    const char *api_base;       /* required: the SDK embeds no endpoint */
+    const char *knowledge_id;   /* required: numeric ID or "<id>@<version>" */
+    const char *version;        /* optional: NULL or "" (defaults to latest); "latest", "vX.Y.Z", or "external" */
+    const char *query;          /* required */
+    const char *search_type;    /* optional: "hybrid" | "semantic" | "full_text" */
+    int top_k;                  /* <= 0 to omit (server default 5, max 50) */
+    double score_threshold;     /* < 0 to omit (server default 0.0) */
     bool enable_rerank;
 } newcoze_datasets_retrieve_request_t;
 
