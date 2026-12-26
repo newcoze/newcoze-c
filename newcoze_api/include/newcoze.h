@@ -8,6 +8,8 @@
 extern "C" {
 #endif
 
+#define NEWCOZE_SDK_VERSION "1.0.0"
+
 /*
  * The SDK does not embed any endpoint: every request struct carries an
  * `api_base` field which is required. When it is NULL or empty the call fails
@@ -137,11 +139,13 @@ typedef struct {
     const char *api_token;
     const char *api_base; /* required: the SDK embeds no endpoint */
     const char *workflow_id;
-    const char *message_content;      /* required */
-    const char *message_content_type; /* optional, default "text" */
-    const char *conversation_id;      /* optional */
-    const char *parameters_json;      /* optional JSON object string */
-    const char *workflow_version;     /* optional */
+    const char *message_content;         /* required */
+    const char *message_content_type;    /* optional, default "text" */
+    const char *conversation_id;         /* optional */
+    const char *parameters_json;         /* optional JSON object string */
+    const char *workflow_version;        /* optional */
+    const char *suggest_reply_info_json; /* optional JSON object string */
+    const char *meta_data_json;          /* optional JSON object string (message.meta_data) */
 } newcoze_workflows_chat_stream_request_t;
 
 /* 9. POST /v1/workflows/chat/clear */

@@ -19,6 +19,28 @@ static char *newcoze_strdup(const char *s) {
     return copy;
 }
 
+static char *newcoze_url_encode(const char *s) {
+    if (!s) return NULL;
+    static const char hex[] = "0123456789ABCDEF";
+    size_t len = strlen(s);
+    char *out = (char *)malloc(len * 3 + 1);
+    if (!out) return NULL;
+    size_t j = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+            out[j++] = (char)c;
+        } else {
+            out[j++] = '%';
+            out[j++] = hex[(c >> 4) & 0x0F];
+            out[j++] = hex[c & 0x0F];
+        }
+    }
+    out[j] = '\0';
+    return out;
+}
+
 static char *build_url(const char *api_base, const char *path) {
     /* The SDK does not embed any endpoint: the caller has to set api_base. */
     if (!api_base || api_base[0] == '\0' || !path) return NULL;
@@ -103,8 +125,8 @@ static size_t header_cb(char *buffer, size_t size, size_t nitems, void *userdata
     memcpy(line, buffer, copy_len);
     line[copy_len] = '\0';
 
-    if (strncasecmp(line, "x-tt-logid:", 11) == 0) {
-        char *val = line + 11;
+    if (strncasecmp(line, "x-log-id:", 9) == 0) {
+        char *val = line + 9;
         while (*val == ' ' || *val == '\t') val++;
         char *end = val;
         while (*end && *end != '\r' && *end != '\n') end++;
@@ -453,6 +475,14 @@ static void add_parameters_field(cJSON *root, const char *parameters_json) {
     }
 }
 
+static void add_json_object_field(cJSON *root, const char *key, const char *json_str) {
+    if (!json_str || json_str[0] == '\0') return;
+    cJSON *parsed = cJSON_Parse(json_str);
+    if (parsed) {
+        cJSON_AddItemToObject(root, key, parsed);
+    }
+}
+
 /* 1. GET /v1/workflows */
 newcoze_error_t newcoze_workflows_list(
     const newcoze_workflows_list_request_t *req,
@@ -460,12 +490,16 @@ newcoze_error_t newcoze_workflows_list(
     if (!req || !resp || !req->api_token) return NEWCOZE_ERROR_INVALID_PARAM;
     memset(resp, 0, sizeof(*resp));
 
-    char path[512];
+    char path[1024];
     int page_num = req->page_num > 0 ? req->page_num : 1;
     int page_size = req->page_size > 0 ? req->page_size : 20;
     int n = snprintf(path, sizeof(path), "/v1/workflows?page_num=%d&page_size=%d", page_num, page_size);
     if (req->workflow_mode && req->workflow_mode[0] != '\0') {
-        snprintf(path + n, sizeof(path) - (size_t)n, "&workflow_mode=%s", req->workflow_mode);
+        char *enc_mode = newcoze_url_encode(req->workflow_mode);
+        if (!enc_mode) return NEWCOZE_ERROR_MEMORY;
+        int m = snprintf(path + n, sizeof(path) - (size_t)n, "&workflow_mode=%s", enc_mode);
+        free(enc_mode);
+        if (m < 0 || (size_t)(n + m) >= sizeof(path)) return NEWCOZE_ERROR_INVALID_PARAM;
     }
 
     struct memory_buf buf;
@@ -483,14 +517,19 @@ newcoze_error_t newcoze_workflows_retrieve(
     if (!req || !resp || !req->api_token || !req->workflow_id) return NEWCOZE_ERROR_INVALID_PARAM;
     memset(resp, 0, sizeof(*resp));
 
-    char path[512];
-    snprintf(
+    char *enc_wf = newcoze_url_encode(req->workflow_id);
+    if (!enc_wf) return NEWCOZE_ERROR_MEMORY;
+
+    char path[1024];
+    int n = snprintf(
         path,
         sizeof(path),
         "/v1/workflows/%s?include_input_output=%s&is_debug=%s",
-        req->workflow_id,
+        enc_wf,
         req->include_input_output ? "true" : "false",
         req->is_debug ? "true" : "false");
+    free(enc_wf);
+    if (n < 0 || (size_t)n >= sizeof(path)) return NEWCOZE_ERROR_INVALID_PARAM;
 
     struct memory_buf buf;
     newcoze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
@@ -610,8 +649,19 @@ newcoze_error_t newcoze_workflows_runs_history(
     }
     memset(resp, 0, sizeof(*resp));
 
-    char path[512];
-    snprintf(path, sizeof(path), "/v1/workflows/%s/run_histories/%s", req->workflow_id, req->execute_id);
+    char *enc_wf = newcoze_url_encode(req->workflow_id);
+    char *enc_exec = newcoze_url_encode(req->execute_id);
+    if (!enc_wf || !enc_exec) {
+        free(enc_wf);
+        free(enc_exec);
+        return NEWCOZE_ERROR_MEMORY;
+    }
+
+    char path[1024];
+    int n = snprintf(path, sizeof(path), "/v1/workflows/%s/run_histories/%s", enc_wf, enc_exec);
+    free(enc_wf);
+    free(enc_exec);
+    if (n < 0 || (size_t)n >= sizeof(path)) return NEWCOZE_ERROR_INVALID_PARAM;
 
     struct memory_buf buf;
     newcoze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
@@ -641,6 +691,7 @@ newcoze_error_t newcoze_workflows_chat_stream(
         msg,
         "content_type",
         (req->message_content_type && req->message_content_type[0] != '\0') ? req->message_content_type : "text");
+    add_json_object_field(msg, "meta_data", req->meta_data_json);
     cJSON_AddItemToObject(body, "message", msg);
 
     if (req->conversation_id && req->conversation_id[0] != '\0') {
@@ -650,6 +701,7 @@ newcoze_error_t newcoze_workflows_chat_stream(
     if (req->workflow_version && req->workflow_version[0] != '\0') {
         cJSON_AddStringToObject(body, "workflow_version", req->workflow_version);
     }
+    add_json_object_field(body, "suggest_reply_info", req->suggest_reply_info_json);
 
     char *json_str = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
@@ -707,12 +759,16 @@ newcoze_error_t newcoze_datasets_list(
     if (!req || !resp || !req->api_token) return NEWCOZE_ERROR_INVALID_PARAM;
     memset(resp, 0, sizeof(*resp));
 
-    char path[512];
+    char path[1024];
     int page_num = req->page_num > 0 ? req->page_num : 1;
     int page_size = req->page_size > 0 ? req->page_size : 20;
     int n = snprintf(path, sizeof(path), "/v1/datasets?page_num=%d&page_size=%d", page_num, page_size);
     if (req->name && req->name[0] != '\0') {
-        n += snprintf(path + n, sizeof(path) - (size_t)n, "&name=%s", req->name);
+        char *enc_name = newcoze_url_encode(req->name);
+        if (!enc_name) return NEWCOZE_ERROR_MEMORY;
+        int m = snprintf(path + n, sizeof(path) - (size_t)n, "&name=%s", enc_name);
+        free(enc_name);
+        if (m < 0 || (size_t)(n + m) >= sizeof(path)) return NEWCOZE_ERROR_INVALID_PARAM;
     }
 
     struct memory_buf buf;
