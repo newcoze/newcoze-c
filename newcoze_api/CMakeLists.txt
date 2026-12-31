@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.29)
 project(newcoze_api C)
 
 set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
 
 # 查找 CURL 包
 find_package(CURL REQUIRED)
@@ -12,21 +13,36 @@ add_library(${PROJECT_NAME} STATIC
         src/newcoze.c
 )
 
-# Add cJSON
+# Add cJSON (guard target name so external consumers embedding via add_subdirectory do not collide)
 set(CJSON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../external/cJSON)
-target_include_directories(${PROJECT_NAME} PRIVATE ${CJSON_DIR})
-add_library(cjson
-        STATIC
-        ${CJSON_DIR}/cJSON.c
-)
+if(NOT TARGET cjson)
+    add_library(cjson STATIC
+            ${CJSON_DIR}/cJSON.c
+    )
+    target_include_directories(cjson PUBLIC
+            $<BUILD_INTERFACE:${CJSON_DIR}>
+            $<INSTALL_INTERFACE:include>
+    )
+    set_target_properties(cjson PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
 
 target_include_directories(${PROJECT_NAME}
-        PUBLIC include
+        PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
 )
 
-# 链接 CURL 和 cJSON
+# 链接 CURL 和 cJSON：使用 PUBLIC 传递依赖，外部工程只链 newcoze_api 即可自动带上 cjson 与 libcurl
 target_link_libraries(${PROJECT_NAME}
-        PRIVATE CURL::libcurl
+        PUBLIC cjson CURL::libcurl
 )
+
+install(TARGETS ${PROJECT_NAME}
+        ARCHIVE DESTINATION lib
+        LIBRARY DESTINATION lib
+        RUNTIME DESTINATION bin
+)
+
+install(DIRECTORY include/ DESTINATION include)
 
 add_subdirectory(examples)

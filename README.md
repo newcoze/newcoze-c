@@ -47,9 +47,26 @@ newcoze_workflows_runs_create_request_t req = {
 | `POST /v1/datasets/retrieval` | `newcoze_datasets_retrieve` |
 | `GET /v1/datasets/:dataset_id/versions` | `newcoze_datasets_versions` |
 
+External CMake projects embedding this SDK only need:
+
+```cmake
+add_subdirectory(path/to/newcoze-c)
+target_link_libraries(your_app PRIVATE newcoze_api)
+```
+
+`newcoze_api` publicly links `cjson` and `CURL::libcurl`, so consumers do not need to declare
+extra cJSON libraries or link directories.
+
 ## Streaming
 
-Streaming endpoints take a callback that receives one `newcoze_sse_event_t` per SSE block:
+Streaming endpoints take a callback that receives one `newcoze_sse_event_t` per SSE block.
+A non-`NEWCOZE_OK` return value always means failure, **including in-stream node errors**:
+when the stream carries an SSE `Error` event (`event: Error` for workflows or `event: error`
+for chat), the SDK first invokes your callback with that event (nothing is lost), then aborts
+the remaining stream and returns `NEWCOZE_ERR_STREAM_FAILED`. `resp->code` and `resp->msg` are
+filled with `error_code`/`error_message` (or `code`/`msg` for chat) and `resp->logid` holds the log ID.
+If the request fails **before** the stream starts (non-2xx HTTP status), the function returns
+`NEWCOZE_ERROR_API` and fills `resp->code`, `resp->msg` and `resp->logid` from the JSON error body.
 
 ```c
 static void on_event(const newcoze_sse_event_t *ev, void *user_data) {
@@ -63,8 +80,20 @@ newcoze_free_response_header(&resp);
 
 ## Error Handling
 
-`newcoze_error_t` reports transport level failures. When the server answers with a JSON
-error envelope, the `code` / `msg` fields of the response struct are filled in as well.
+`newcoze_error_t` reports failures (`NEWCOZE_OK` = 0 means success; anything else is a failure):
+`NEWCOZE_ERROR_INVALID_PARAM` (local parameter validation), `NEWCOZE_ERROR_NETWORK` (transport),
+`NEWCOZE_ERROR_API` (HTTP / business error envelope), `NEWCOZE_ERROR_MEMORY`, and
+`NEWCOZE_ERR_STREAM_FAILED` (in-stream SSE Error event).
+
+When the server answers with a JSON error envelope, the `code` / `msg` fields of the response struct
+are filled in — for `newcoze_json_response_t` both the outer `code`/`msg` and the nested
+`response.code`/`response.msg` are populated consistently and each is released by
+`newcoze_free_json_response`.
+
+Local parameter validation failures also populate `resp->msg` (and `resp->response.msg` where
+present) with a clear message such as `"workflow_id must not be NULL or empty"` and set
+`newcoze_last_error()` (always non-NULL), so callers can inspect either the response `msg` or
+`newcoze_last_error()` to learn why the call failed.
 
 ```c
 if (err != NEWCOZE_OK) {

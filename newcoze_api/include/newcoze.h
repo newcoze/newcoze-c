@@ -18,17 +18,23 @@ extern "C" {
 
 typedef enum {
     NEWCOZE_OK = 0,
-    NEWCOZE_ERROR_INVALID_PARAM,
-    NEWCOZE_ERROR_NETWORK,
-    NEWCOZE_ERROR_API,
-    NEWCOZE_ERROR_MEMORY
+    NEWCOZE_ERROR_INVALID_PARAM,  /* 1: local parameter validation failed; response msg is filled */
+    NEWCOZE_ERROR_NETWORK,        /* 2: network / transport failure */
+    NEWCOZE_ERROR_API,            /* 3: pre-stream non-2xx HTTP status or API business error envelope */
+    NEWCOZE_ERROR_MEMORY,         /* 4: allocation failure */
+    /* Returned by streaming functions when an SSE "Error" (workflows) or "error" (chat) event is
+     * received during a stream. The user callback has already been invoked for the event before the
+     * stream is aborted; response code/msg carry error_code/error_message (or code/msg for chat). */
+    NEWCOZE_ERR_STREAM_FAILED     /* 5: in-stream SSE Error event */
 } newcoze_error_t;
 
 typedef struct {
     const char *logid;
-    /* API business code (0 on success) and message, filled in when the server
-     * answers a request with a JSON error envelope. */
+    /* Non-zero on failure: business/HTTP code for API envelopes, HTTP-like 400 code for local
+     * parameter errors, or the event error_code for NEWCOZE_ERR_STREAM_FAILED. 0 on success. */
     int code;
+    /* Error description, non-NULL and non-empty whenever the call fails locally with
+     * NEWCOZE_ERROR_INVALID_PARAM or with an API / stream error message. */
     const char *msg;
 } newcoze_response_t;
 
@@ -61,7 +67,9 @@ typedef struct {
 #define NEWCOZE_CHAT_EVENT_ERROR "error"
 #define NEWCOZE_CHAT_EVENT_DONE "done"
 
-/* Generic JSON response for discovery / retrieval endpoints */
+/* Generic JSON response for discovery / retrieval endpoints.
+ * Outer code/msg and inner response.code/response.msg are kept synchronized (both deep-allocated
+ * separately and released by newcoze_free_json_response). */
 typedef struct {
     int code;
     const char *msg;
@@ -195,6 +203,23 @@ typedef struct {
     int page_num;            /* optional, default 1 */
     int page_size;           /* optional, default 20 */
 } newcoze_datasets_versions_request_t;
+
+/*
+ * Return-value contract for all API functions below:
+ * - Return NEWCOZE_OK (0) only on success.
+ * - Any non-NEWCOZE_OK return value means failure, including:
+ *     - NEWCOZE_ERROR_INVALID_PARAM for local parameter validation failures: both the response
+ *       out struct's msg (and inner response.msg where present) and newcoze_last_error() contain
+ *       a clear non-empty explanation such as "workflow_id must not be NULL or empty".
+ *     - NEWCOZE_ERROR_API / NEWCOZE_ERROR_NETWORK for pre-stream HTTP or transport failures:
+ *       streaming functions also parse JSON error envelopes into response code/msg/logid.
+ *     - NEWCOZE_ERR_STREAM_FAILED for in-stream SSE Error/error events after user callback dispatch.
+ * - Always release response allocations with the matching newcoze_free_* helper; streaming
+ *   newcoze_response_t uses newcoze_free_response_header.
+ */
+
+/* Last error message of the most recent call (never returns NULL). */
+const char *newcoze_last_error(void);
 
 /* API Functions (12 endpoints) */
 newcoze_error_t newcoze_workflows_list(
