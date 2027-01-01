@@ -325,9 +325,7 @@ static newcoze_error_t make_http_request(
     memset(out, 0, sizeof(*out));
     CURL *curl = curl_easy_init();
     if (!curl) {
-        set_hdr_code_msg(newcoze_resp, 0, "curl_easy_init failed");
-        set_last_error("curl_easy_init failed");
-        return NEWCOZE_ERROR_NETWORK;
+        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_NETWORK, (int)NEWCOZE_ERROR_NETWORK, "curl_easy_init failed");
     }
 
     char *url = build_url(api_base, path);
@@ -341,7 +339,7 @@ static newcoze_error_t make_http_request(
     if (!auth_header) {
         free(url);
         curl_easy_cleanup(curl);
-        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_MEMORY, 0, "out of memory");
+        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     }
     snprintf(auth_header, auth_len, "Authorization: Bearer %s", api_token);
 
@@ -360,7 +358,7 @@ static newcoze_error_t make_http_request(
         free(url);
         curl_slist_free_all(headers);
         curl_easy_cleanup(curl);
-        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_MEMORY, 0, "out of memory");
+        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     }
     out->data[0] = '\0';
 
@@ -393,7 +391,7 @@ static newcoze_error_t make_http_request(
         free(out->data);
         out->data = NULL;
         out->size = 0;
-        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_MEMORY, 0, "out of memory");
+        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     }
 
     if (res != CURLE_OK) {
@@ -401,7 +399,8 @@ static newcoze_error_t make_http_request(
         out->data = NULL;
         out->size = 0;
         fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_NETWORK,
-                         !is_http_success(http_code) ? (int)http_code : 0, curl_easy_strerror(res));
+                         (http_code > 0 && !is_http_success(http_code)) ? (int)http_code : (int)NEWCOZE_ERROR_NETWORK,
+                         curl_easy_strerror(res));
         return NEWCOZE_ERROR_NETWORK;
     }
     return NEWCOZE_OK;
@@ -592,7 +591,7 @@ static newcoze_error_t make_http_sse_request(
                                 !callback ? "callback must not be NULL" : "request path must not be NULL");
     }
     CURL *curl = curl_easy_init();
-    if (!curl) return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_NETWORK, 0, "curl_easy_init failed");
+    if (!curl) return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_NETWORK, (int)NEWCOZE_ERROR_NETWORK, "curl_easy_init failed");
 
     char *url = build_url(api_base, path);
     if (!url) {
@@ -605,7 +604,7 @@ static newcoze_error_t make_http_sse_request(
     if (!auth_header) {
         free(url);
         curl_easy_cleanup(curl);
-        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_MEMORY, 0, "out of memory");
+        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     }
     snprintf(auth_header, auth_len, "Authorization: Bearer %s", api_token);
 
@@ -665,7 +664,7 @@ static newcoze_error_t make_http_sse_request(
     curl_easy_cleanup(curl);
 
     if (ret == NEWCOZE_ERROR_MEMORY) {
-        return fail_stream_resp(newcoze_resp, ret, 0, "out of memory");
+        return fail_stream_resp(newcoze_resp, ret, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     }
 
     if (ret == NEWCOZE_ERR_STREAM_FAILED) {
@@ -676,7 +675,8 @@ static newcoze_error_t make_http_sse_request(
         return out_err;
     }
     if (ret == NEWCOZE_ERROR_NETWORK) {
-        return fail_stream_resp(newcoze_resp, ret, 0, curl_easy_strerror(res));
+        int net_code = (http_status > 0 && !is_http_success(http_status)) ? (int)http_status : (int)NEWCOZE_ERROR_NETWORK;
+        return fail_stream_resp(newcoze_resp, ret, net_code, curl_easy_strerror(res));
     }
     if (ret == NEWCOZE_ERROR_API) {
         if (newcoze_resp && newcoze_resp->msg && newcoze_resp->msg[0]) {
@@ -701,7 +701,7 @@ static newcoze_error_t parse_generic_json_response(const char *raw, newcoze_json
         } else {
             snprintf(msgbuf, sizeof(msgbuf), "invalid JSON response");
         }
-        fail_json_resp(resp, NEWCOZE_ERROR_API, http_err ? (int)http_status : 0, msgbuf);
+        fail_json_resp(resp, NEWCOZE_ERROR_API, http_err ? (int)http_status : (int)NEWCOZE_ERROR_API, msgbuf);
         return NEWCOZE_ERROR_API;
     }
     cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
@@ -752,7 +752,7 @@ static newcoze_error_t parse_run_response(const char *raw, newcoze_workflows_run
         } else {
             snprintf(msgbuf, sizeof(msgbuf), "invalid JSON response");
         }
-        fail_run_resp(resp, NEWCOZE_ERROR_API, http_err ? (int)http_status : 0, msgbuf);
+        fail_run_resp(resp, NEWCOZE_ERROR_API, http_err ? (int)http_status : (int)NEWCOZE_ERROR_API, msgbuf);
         return NEWCOZE_ERROR_API;
     }
 
@@ -833,7 +833,7 @@ newcoze_error_t newcoze_workflows_list(
     int n = snprintf(path, sizeof(path), "/v1/workflows?page_num=%d&page_size=%d", page_num, page_size);
     if (req->workflow_mode && req->workflow_mode[0] != '\0') {
         char *enc_mode = newcoze_url_encode(req->workflow_mode);
-        if (!enc_mode) return fail_json_resp(resp, NEWCOZE_ERROR_MEMORY, 0, "out of memory");
+        if (!enc_mode) return fail_json_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
         int m = snprintf(path + n, sizeof(path) - (size_t)n, "&workflow_mode=%s", enc_mode);
         free(enc_mode);
         if (m < 0 || (size_t)(n + m) >= sizeof(path)) {
@@ -871,7 +871,7 @@ newcoze_error_t newcoze_workflows_retrieve(
     }
 
     char *enc_wf = newcoze_url_encode(req->workflow_id);
-    if (!enc_wf) return fail_json_resp(resp, NEWCOZE_ERROR_MEMORY, 0, "out of memory");
+    if (!enc_wf) return fail_json_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
 
     char path[1024];
     int n = snprintf(
@@ -1072,7 +1072,7 @@ newcoze_error_t newcoze_workflows_runs_history(
     if (!enc_wf || !enc_exec) {
         free(enc_wf);
         free(enc_exec);
-        return fail_json_resp(resp, NEWCOZE_ERROR_MEMORY, 0, "out of memory");
+        return fail_json_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     }
 
     char path[1024];
@@ -1180,7 +1180,7 @@ newcoze_error_t newcoze_workflows_chat_clear(
     cJSON *root = cJSON_Parse(buf.data ? buf.data : "");
     free(buf.data);
     if (!root) {
-        return fail_clear_resp(resp, NEWCOZE_ERROR_API, http_err ? (int)buf.http_status : 0, "invalid JSON response");
+        return fail_clear_resp(resp, NEWCOZE_ERROR_API, http_err ? (int)buf.http_status : (int)NEWCOZE_ERROR_API, "invalid JSON response");
     }
 
     cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
@@ -1224,7 +1224,7 @@ newcoze_error_t newcoze_datasets_list(
     int n = snprintf(path, sizeof(path), "/v1/datasets?page_num=%d&page_size=%d", page_num, page_size);
     if (req->name && req->name[0] != '\0') {
         char *enc_name = newcoze_url_encode(req->name);
-        if (!enc_name) return fail_json_resp(resp, NEWCOZE_ERROR_MEMORY, 0, "out of memory");
+        if (!enc_name) return fail_json_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
         int m = snprintf(path + n, sizeof(path) - (size_t)n, "&name=%s", enc_name);
         free(enc_name);
         if (m < 0 || (size_t)(n + m) >= sizeof(path)) {

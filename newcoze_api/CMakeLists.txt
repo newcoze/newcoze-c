@@ -16,7 +16,9 @@ set_target_properties(${PROJECT_NAME} PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Add cJSON (guard target name so external consumers embedding via add_subdirectory do not collide)
 set(CJSON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../external/cJSON)
+set(_NEWCOZE_OWN_CJSON FALSE)
 if(NOT TARGET cjson)
+    set(_NEWCOZE_OWN_CJSON TRUE)
     add_library(cjson STATIC
             ${CJSON_DIR}/cJSON.c
     )
@@ -38,11 +40,20 @@ target_link_libraries(${PROJECT_NAME}
         PUBLIC cjson CURL::libcurl
 )
 
-install(TARGETS ${PROJECT_NAME}
-        ARCHIVE DESTINATION lib
-        LIBRARY DESTINATION lib
-        RUNTIME DESTINATION bin
-)
+if(_NEWCOZE_OWN_CJSON)
+    install(TARGETS ${PROJECT_NAME} cjson
+            ARCHIVE DESTINATION lib
+            LIBRARY DESTINATION lib
+            RUNTIME DESTINATION bin
+    )
+    install(FILES ${CJSON_DIR}/cJSON.h DESTINATION include)
+else()
+    install(TARGETS ${PROJECT_NAME}
+            ARCHIVE DESTINATION lib
+            LIBRARY DESTINATION lib
+            RUNTIME DESTINATION bin
+    )
+endif()
 
 install(DIRECTORY include/ DESTINATION include)
 
