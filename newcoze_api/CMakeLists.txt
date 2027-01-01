@@ -57,10 +57,22 @@ else()
     )
 endif()
 
+include(CMakePackageConfigHelpers)
+
+configure_package_config_file(
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/newcoze_apiConfig.cmake.in
+        ${CMAKE_CURRENT_BINARY_DIR}/newcoze_apiConfig.cmake
+        INSTALL_DESTINATION lib/cmake/newcoze_api
+)
+
 install(DIRECTORY include/ DESTINATION include)
 install(EXPORT newcoze_apiTargets
-        FILE newcoze_apiConfig.cmake
+        FILE newcoze_apiTargets.cmake
         NAMESPACE newcoze::
+        DESTINATION lib/cmake/newcoze_api
+)
+install(FILES
+        ${CMAKE_CURRENT_BINARY_DIR}/newcoze_apiConfig.cmake
         DESTINATION lib/cmake/newcoze_api
 )
 

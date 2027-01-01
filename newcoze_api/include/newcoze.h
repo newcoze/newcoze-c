@@ -31,7 +31,8 @@ typedef enum {
 typedef struct {
     const char *logid;
     /* Non-zero on failure: business/HTTP code for API envelopes, HTTP-like 400 code for local
-     * parameter errors, or the event error_code for NEWCOZE_ERR_STREAM_FAILED. 0 on success. */
+     * parameter errors, or the event error_code (falling back to NEWCOZE_ERR_STREAM_FAILED)
+     * for NEWCOZE_ERR_STREAM_FAILED. 0 on success. */
     int code;
     /* Error description, non-NULL and non-empty whenever the call fails locally with
      * NEWCOZE_ERROR_INVALID_PARAM or with an API / stream error message. */

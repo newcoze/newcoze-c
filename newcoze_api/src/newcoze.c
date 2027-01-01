@@ -791,6 +791,9 @@ static newcoze_error_t parse_generic_json_response(const char *raw, newcoze_json
     }
     extract_detail_logid(root, &resp->response);
     cJSON_Delete(root);
+    if (!resp->raw_data_json && code_val == 0 && !http_err) {
+        return fail_json_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
+    }
     sync_json_code_msg(resp);
 
     newcoze_error_t err = (code_val == 0 && !http_err) ? NEWCOZE_OK : NEWCOZE_ERROR_API;
@@ -904,10 +907,9 @@ newcoze_error_t newcoze_workflows_list(
     struct memory_buf buf = {0};
     newcoze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
     if (err != NEWCOZE_OK) {
-        if (!resp->response.msg || !resp->response.msg[0]) {
-            set_hdr_code_msg(&resp->response, resp->code, newcoze_last_error());
-        }
-        return fail_json_resp(resp, err, resp->response.code, resp->response.msg ? resp->response.msg : "request failed");
+        int err_code = resp->response.code != 0 ? resp->response.code : (int)err;
+        return fail_json_resp(resp, err, err_code,
+                              resp->response.msg && resp->response.msg[0] ? resp->response.msg : newcoze_last_error());
     }
     err = parse_generic_json_response(buf.data, resp, buf.http_status);
     free(buf.data);
@@ -949,7 +951,8 @@ newcoze_error_t newcoze_workflows_retrieve(
     struct memory_buf buf = {0};
     newcoze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
     if (err != NEWCOZE_OK) {
-        return fail_json_resp(resp, err, resp->response.code,
+        int err_code = resp->response.code != 0 ? resp->response.code : (int)err;
+        return fail_json_resp(resp, err, err_code,
                               resp->response.msg && resp->response.msg[0] ? resp->response.msg : newcoze_last_error());
     }
     err = parse_generic_json_response(buf.data, resp, buf.http_status);
@@ -974,6 +977,7 @@ newcoze_error_t newcoze_workflows_runs_create(
     }
 
     cJSON *body = cJSON_CreateObject();
+    if (!body) return fail_run_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     cJSON_AddStringToObject(body, "workflow_id", req->workflow_id);
     add_parameters_field(body, req->parameters_json);
     if (req->is_async) cJSON_AddBoolToObject(body, "is_async", true);
@@ -982,12 +986,14 @@ newcoze_error_t newcoze_workflows_runs_create(
     }
     char *json_str = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
+    if (!json_str) return fail_run_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
 
     struct memory_buf buf = {0};
     newcoze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/workflows/run", "POST", json_str, &buf, &resp->response);
     free(json_str);
     if (err != NEWCOZE_OK) {
-        return fail_run_resp(resp, err, resp->response.code,
+        int err_code = resp->response.code != 0 ? resp->response.code : (int)err;
+        return fail_run_resp(resp, err, err_code,
                              resp->response.msg && resp->response.msg[0] ? resp->response.msg : newcoze_last_error());
     }
 
@@ -1015,6 +1021,7 @@ newcoze_error_t newcoze_workflows_runs_stream(
     }
 
     cJSON *body = cJSON_CreateObject();
+    if (!body) return fail_stream_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     cJSON_AddStringToObject(body, "workflow_id", req->workflow_id);
     add_parameters_field(body, req->parameters_json);
     if (req->workflow_version && req->workflow_version[0] != '\0') {
@@ -1022,6 +1029,7 @@ newcoze_error_t newcoze_workflows_runs_stream(
     }
     char *json_str = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
+    if (!json_str) return fail_stream_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
 
     newcoze_error_t err = make_http_sse_request(req->api_base, req->api_token, "/v1/workflows/stream_run", json_str, callback, user_data, resp);
     free(json_str);
@@ -1051,18 +1059,21 @@ newcoze_error_t newcoze_workflows_runs_resume(
     }
 
     cJSON *body = cJSON_CreateObject();
+    if (!body) return fail_run_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     cJSON_AddStringToObject(body, "workflow_id", req->workflow_id);
     cJSON_AddStringToObject(body, "event_id", req->event_id);
     cJSON_AddStringToObject(body, "resume_data", req->resume_data);
     cJSON_AddNumberToObject(body, "interrupt_type", req->interrupt_type);
     char *json_str = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
+    if (!json_str) return fail_run_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
 
     struct memory_buf buf = {0};
     newcoze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/workflows/resume", "POST", json_str, &buf, &resp->response);
     free(json_str);
     if (err != NEWCOZE_OK) {
-        return fail_run_resp(resp, err, resp->response.code,
+        int err_code = resp->response.code != 0 ? resp->response.code : (int)err;
+        return fail_run_resp(resp, err, err_code,
                              resp->response.msg && resp->response.msg[0] ? resp->response.msg : newcoze_last_error());
     }
 
@@ -1096,12 +1107,14 @@ newcoze_error_t newcoze_workflows_runs_stream_resume(
     }
 
     cJSON *body = cJSON_CreateObject();
+    if (!body) return fail_stream_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     cJSON_AddStringToObject(body, "workflow_id", req->workflow_id);
     cJSON_AddStringToObject(body, "event_id", req->event_id);
     cJSON_AddStringToObject(body, "resume_data", req->resume_data);
     cJSON_AddNumberToObject(body, "interrupt_type", req->interrupt_type);
     char *json_str = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
+    if (!json_str) return fail_stream_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
 
     newcoze_error_t err = make_http_sse_request(req->api_base, req->api_token, "/v1/workflows/stream_resume", json_str, callback, user_data, resp);
     free(json_str);
@@ -1146,7 +1159,8 @@ newcoze_error_t newcoze_workflows_runs_history(
     struct memory_buf buf = {0};
     newcoze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
     if (err != NEWCOZE_OK) {
-        return fail_json_resp(resp, err, resp->response.code,
+        int err_code = resp->response.code != 0 ? resp->response.code : (int)err;
+        return fail_json_resp(resp, err, err_code,
                               resp->response.msg && resp->response.msg[0] ? resp->response.msg : newcoze_last_error());
     }
     err = parse_generic_json_response(buf.data, resp, buf.http_status);
@@ -1176,9 +1190,14 @@ newcoze_error_t newcoze_workflows_chat_stream(
     }
 
     cJSON *body = cJSON_CreateObject();
+    if (!body) return fail_stream_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     cJSON_AddStringToObject(body, "workflow_id", req->workflow_id);
 
     cJSON *msg = cJSON_CreateObject();
+    if (!msg) {
+        cJSON_Delete(body);
+        return fail_stream_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
+    }
     cJSON_AddStringToObject(msg, "content", req->message_content);
     cJSON_AddStringToObject(
         msg,
@@ -1198,6 +1217,7 @@ newcoze_error_t newcoze_workflows_chat_stream(
 
     char *json_str = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
+    if (!json_str) return fail_stream_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
 
     newcoze_error_t err = make_http_sse_request(req->api_base, req->api_token, "/v1/workflows/chat", json_str, callback, user_data, resp);
     free(json_str);
@@ -1221,18 +1241,21 @@ newcoze_error_t newcoze_workflows_chat_clear(
     }
 
     cJSON *body = cJSON_CreateObject();
+    if (!body) return fail_clear_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     cJSON_AddStringToObject(body, "conversation_id", req->conversation_id);
     if (req->workflow_id && req->workflow_id[0] != '\0') {
         cJSON_AddStringToObject(body, "workflow_id", req->workflow_id);
     }
     char *json_str = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
+    if (!json_str) return fail_clear_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
 
     struct memory_buf buf = {0};
     newcoze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/workflows/chat/clear", "POST", json_str, &buf, &resp->response);
     free(json_str);
     if (err != NEWCOZE_OK) {
-        return fail_clear_resp(resp, err, resp->response.code,
+        int err_code = resp->response.code != 0 ? resp->response.code : (int)err;
+        return fail_clear_resp(resp, err, err_code,
                                resp->response.msg && resp->response.msg[0] ? resp->response.msg : newcoze_last_error());
     }
 
@@ -1297,7 +1320,8 @@ newcoze_error_t newcoze_datasets_list(
     struct memory_buf buf = {0};
     newcoze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
     if (err != NEWCOZE_OK) {
-        return fail_json_resp(resp, err, resp->response.code,
+        int err_code = resp->response.code != 0 ? resp->response.code : (int)err;
+        return fail_json_resp(resp, err, err_code,
                               resp->response.msg && resp->response.msg[0] ? resp->response.msg : newcoze_last_error());
     }
     err = parse_generic_json_response(buf.data, resp, buf.http_status);
@@ -1329,6 +1353,7 @@ newcoze_error_t newcoze_datasets_retrieve(
     }
 
     cJSON *body = cJSON_CreateObject();
+    if (!body) return fail_json_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     cJSON_AddStringToObject(body, "knowledge_id", req->knowledge_id);
     if (req->version && req->version[0] != '\0') {
         cJSON_AddStringToObject(body, "version", req->version);
@@ -1336,6 +1361,10 @@ newcoze_error_t newcoze_datasets_retrieve(
     cJSON_AddStringToObject(body, "query", req->query);
     if (req->top_k > 0 || req->score_threshold >= 0.0) {
         cJSON *rs = cJSON_CreateObject();
+        if (!rs) {
+            cJSON_Delete(body);
+            return fail_json_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
+        }
         if (req->top_k > 0) cJSON_AddNumberToObject(rs, "top_k", req->top_k);
         if (req->score_threshold >= 0.0) cJSON_AddNumberToObject(rs, "score_threshold", req->score_threshold);
         cJSON_AddItemToObject(body, "retrieval_setting", rs);
@@ -1346,12 +1375,14 @@ newcoze_error_t newcoze_datasets_retrieve(
     if (req->enable_rerank) cJSON_AddBoolToObject(body, "enable_rerank", true);
     char *json_str = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
+    if (!json_str) return fail_json_resp(resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
 
     struct memory_buf buf = {0};
     newcoze_error_t err = make_http_request(req->api_base, req->api_token, "/v1/datasets/retrieval", "POST", json_str, &buf, &resp->response);
     free(json_str);
     if (err != NEWCOZE_OK) {
-        return fail_json_resp(resp, err, resp->response.code,
+        int err_code = resp->response.code != 0 ? resp->response.code : (int)err;
+        return fail_json_resp(resp, err, err_code,
                               resp->response.msg && resp->response.msg[0] ? resp->response.msg : newcoze_last_error());
     }
     err = parse_generic_json_response(buf.data, resp, buf.http_status);
@@ -1393,7 +1424,8 @@ newcoze_error_t newcoze_datasets_versions(
     struct memory_buf buf = {0};
     newcoze_error_t err = make_http_request(req->api_base, req->api_token, path, "GET", NULL, &buf, &resp->response);
     if (err != NEWCOZE_OK) {
-        return fail_json_resp(resp, err, resp->response.code,
+        int err_code = resp->response.code != 0 ? resp->response.code : (int)err;
+        return fail_json_resp(resp, err, err_code,
                               resp->response.msg && resp->response.msg[0] ? resp->response.msg : newcoze_last_error());
     }
     err = parse_generic_json_response(buf.data, resp, buf.http_status);
