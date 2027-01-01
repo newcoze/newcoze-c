@@ -392,7 +392,7 @@ static newcoze_error_t make_http_request(
     char *url = build_url(api_base, path);
     if (!url) {
         curl_easy_cleanup(curl);
-        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "failed to build request URL");
+        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     }
 
     size_t auth_len = strlen(api_token) + 32;
@@ -662,7 +662,7 @@ static newcoze_error_t make_http_sse_request(
     char *url = build_url(api_base, path);
     if (!url) {
         curl_easy_cleanup(curl);
-        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "failed to build request URL");
+        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_MEMORY, (int)NEWCOZE_ERROR_MEMORY, "out of memory");
     }
 
     size_t auth_len = strlen(api_token) + 32;
