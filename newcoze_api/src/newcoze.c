@@ -10,7 +10,15 @@
 
 #include "cJSON.h"
 
-static char g_last_error[1024];
+#if defined(_MSC_VER)
+#define NEWCOZE_THREAD_LOCAL __declspec(thread)
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#define NEWCOZE_THREAD_LOCAL _Thread_local
+#else
+#define NEWCOZE_THREAD_LOCAL __thread
+#endif
+
+static NEWCOZE_THREAD_LOCAL char g_last_error[1024];
 
 const char *newcoze_last_error(void) {
     return g_last_error;
@@ -171,41 +179,43 @@ static newcoze_error_t fail_stream_resp(newcoze_response_t *resp, newcoze_error_
     return err;
 }
 
-static newcoze_error_t fail_memory(void) {
-    set_last_error("out of memory");
-    return NEWCOZE_ERROR_MEMORY;
+static int is_http_success(long http_status) {
+    return http_status >= 200 && http_status < 300;
 }
 
-static newcoze_error_t check_base_auth(const char *api_base, const char *api_token) {
+static newcoze_error_t check_base_auth(const char *api_base, const char *api_token, const char **out_msg) {
+    if (out_msg) *out_msg = "";
     if (!api_base || api_base[0] == '\0') {
-        set_last_error("api_base must not be NULL or empty");
+        const char *m = "api_base must not be NULL or empty";
+        set_last_error(m);
+        if (out_msg) *out_msg = m;
         return NEWCOZE_ERROR_INVALID_PARAM;
     }
     if (!api_token || api_token[0] == '\0') {
-        set_last_error("api_token must not be NULL or empty");
+        const char *m = "api_token must not be NULL or empty";
+        set_last_error(m);
+        if (out_msg) *out_msg = m;
         return NEWCOZE_ERROR_INVALID_PARAM;
     }
     set_last_error("");
     return NEWCOZE_OK;
 }
 
-static void apply_base_auth_to_hdr(const char *api_base, const char *api_token, newcoze_response_t *hdr) {
-    const char *m = newcoze_last_error();
-    if (api_base && api_base[0] && api_token && api_token[0]) return;
-    set_hdr_code_msg(hdr, 400, m);
-}
-
 struct memory_buf {
     char *data;
     size_t size;
     long http_status;
+    int oom;
 };
 
 static size_t write_memory_cb(void *contents, size_t size, size_t nmemb, void *userp) {
     size_t realsize = size * nmemb;
     struct memory_buf *mem = (struct memory_buf *)userp;
     char *ptr = (char *)realloc(mem->data, mem->size + realsize + 1);
-    if (!ptr) return 0;
+    if (!ptr) {
+        mem->oom = 1;
+        return 0;
+    }
     mem->data = ptr;
     memcpy(mem->data + mem->size, contents, realsize);
     mem->size += realsize;
@@ -252,13 +262,14 @@ static void extract_detail_logid(cJSON *root, newcoze_response_t *hdr) {
 }
 
 static newcoze_error_t detect_json_error_body(const char *body, newcoze_response_t *resp, long http_status) {
+    int http_err = !is_http_success(http_status);
     if (!body) {
-        return http_status >= 400 ? NEWCOZE_ERROR_API : NEWCOZE_OK;
+        return http_err ? NEWCOZE_ERROR_API : NEWCOZE_OK;
     }
     const char *p = body;
     while (*p && isspace((unsigned char)*p)) p++;
     if (*p != '{') {
-        if (http_status >= 400) {
+        if (http_err) {
             char snippet[512];
             size_t n = strlen(body);
             if (n > sizeof(snippet) - 1) n = sizeof(snippet) - 1;
@@ -266,11 +277,11 @@ static newcoze_error_t detect_json_error_body(const char *body, newcoze_response
             snippet[n] = '\0';
             fail_stream_resp(resp, NEWCOZE_ERROR_API, (int)http_status, snippet[0] ? snippet : "http error");
         }
-        return http_status >= 400 ? NEWCOZE_ERROR_API : NEWCOZE_OK;
+        return http_err ? NEWCOZE_ERROR_API : NEWCOZE_OK;
     }
     cJSON *root = cJSON_Parse(body);
     if (!root) {
-        if (http_status >= 400) {
+        if (http_err) {
             fail_stream_resp(resp, NEWCOZE_ERROR_API, (int)http_status, "invalid JSON error body");
             return NEWCOZE_ERROR_API;
         }
@@ -278,14 +289,14 @@ static newcoze_error_t detect_json_error_body(const char *body, newcoze_response
     }
     cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
     cJSON *msg = cJSON_GetObjectItemCaseSensitive(root, "msg");
-    int code_value = cJSON_IsNumber(code) ? code->valueint : (http_status >= 400 ? (int)http_status : 0);
-    if (code_value == 0 && http_status >= 400) code_value = (int)http_status;
+    int code_value = cJSON_IsNumber(code) ? code->valueint : (http_err ? (int)http_status : 0);
+    if (code_value == 0 && http_err) code_value = (int)http_status;
     if (resp) {
         set_hdr_code_msg(resp, code_value, cJSON_IsString(msg) ? msg->valuestring : (code_value != 0 ? "request failed" : ""));
         extract_detail_logid(root, resp);
     }
     cJSON_Delete(root);
-    if (code_value != 0 || http_status >= 400) {
+    if (code_value != 0 || http_err) {
         set_last_error(resp && resp->msg ? resp->msg : "http error");
         return NEWCOZE_ERROR_API;
     }
@@ -300,9 +311,10 @@ static newcoze_error_t make_http_request(
     const char *json_body,
     struct memory_buf *out,
     newcoze_response_t *newcoze_resp) {
-    newcoze_error_t v = check_base_auth(api_base, api_token);
+    const char *auth_err = NULL;
+    newcoze_error_t v = check_base_auth(api_base, api_token, &auth_err);
     if (v != NEWCOZE_OK) {
-        apply_base_auth_to_hdr(api_base, api_token, newcoze_resp);
+        set_hdr_code_msg(newcoze_resp, 400, auth_err);
         return v;
     }
     if (!path) {
@@ -321,7 +333,6 @@ static newcoze_error_t make_http_request(
     char *url = build_url(api_base, path);
     if (!url) {
         curl_easy_cleanup(curl);
-        set_hdr_code_msg(newcoze_resp, 0, "failed to build request URL");
         return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "failed to build request URL");
     }
 
@@ -330,7 +341,7 @@ static newcoze_error_t make_http_request(
     if (!auth_header) {
         free(url);
         curl_easy_cleanup(curl);
-        return fail_memory();
+        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_MEMORY, 0, "out of memory");
     }
     snprintf(auth_header, auth_len, "Authorization: Bearer %s", api_token);
 
@@ -343,12 +354,13 @@ static newcoze_error_t make_http_request(
     out->data = (char *)malloc(1);
     out->size = 0;
     out->http_status = 0;
+    out->oom = 0;
     if (!out->data) {
         free(auth_header);
         free(url);
         curl_slist_free_all(headers);
         curl_easy_cleanup(curl);
-        return fail_memory();
+        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_MEMORY, 0, "out of memory");
     }
     out->data[0] = '\0';
 
@@ -377,24 +389,33 @@ static newcoze_error_t make_http_request(
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
 
+    if (out->oom) {
+        free(out->data);
+        out->data = NULL;
+        out->size = 0;
+        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_MEMORY, 0, "out of memory");
+    }
+
     if (res != CURLE_OK) {
         free(out->data);
         out->data = NULL;
         out->size = 0;
         fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_NETWORK,
-                         http_code >= 400 ? (int)http_code : 0, curl_easy_strerror(res));
+                         !is_http_success(http_code) ? (int)http_code : 0, curl_easy_strerror(res));
         return NEWCOZE_ERROR_NETWORK;
     }
     return NEWCOZE_OK;
 }
 
 struct sse_state {
+    CURL *curl;
     char *buf;
     size_t cap;
     size_t len;
     newcoze_sse_callback_t cb;
     void *user_data;
     int stop;
+    int oom;
     int biz_code;
     char err_msg[1024];
     char err_logid[256];
@@ -474,6 +495,8 @@ static int dispatch_sse_block(struct sse_state *st, char *block) {
                     snprintf(st->err_logid, sizeof(st->err_logid), "%s", lg->valuestring);
                 }
                 cJSON_Delete(root);
+            } else {
+                snprintf(emsg, sizeof(emsg), "%s", data);
             }
         }
         if (emsg[0] == '\0') {
@@ -496,13 +519,24 @@ static size_t sse_write_cb(void *contents, size_t size, size_t nmemb, void *user
     if (st->len + realsize + 1 > st->cap) {
         size_t new_cap = st->len + realsize + 4096;
         char *nb = (char *)realloc(st->buf, new_cap);
-        if (!nb) return 0;
+        if (!nb) {
+            st->oom = 1;
+            return 0;
+        }
         st->buf = nb;
         st->cap = new_cap;
     }
     memcpy(st->buf + st->len, contents, realsize);
     st->len += realsize;
     st->buf[st->len] = '\0';
+
+    long http_status = 0;
+    if (st->curl) {
+        curl_easy_getinfo(st->curl, CURLINFO_RESPONSE_CODE, &http_status);
+    }
+    if (!is_http_success(http_status)) {
+        return realsize;
+    }
 
     for (;;) {
         char *sep_lf = strstr(st->buf, "\n\n");
@@ -527,7 +561,7 @@ static size_t sse_write_cb(void *contents, size_t size, size_t nmemb, void *user
         st->buf[st->len] = '\0';
         if (st->stop) {
             /* Returning short causes libcurl to abort the transfer promptly. */
-            return realsize > 0 ? 0 : 0;
+            return 0;
         }
     }
     return realsize;
@@ -548,9 +582,10 @@ static newcoze_error_t make_http_sse_request(
     newcoze_sse_callback_t callback,
     void *user_data,
     newcoze_response_t *newcoze_resp) {
-    newcoze_error_t v = check_base_auth(api_base, api_token);
+    const char *auth_err = NULL;
+    newcoze_error_t v = check_base_auth(api_base, api_token, &auth_err);
     if (v != NEWCOZE_OK) {
-        return fail_stream_resp(newcoze_resp, v, 400, newcoze_last_error());
+        return fail_stream_resp(newcoze_resp, v, 400, auth_err);
     }
     if (!callback || !path) {
         return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_INVALID_PARAM, 400,
@@ -570,7 +605,7 @@ static newcoze_error_t make_http_sse_request(
     if (!auth_header) {
         free(url);
         curl_easy_cleanup(curl);
-        return fail_memory();
+        return fail_stream_resp(newcoze_resp, NEWCOZE_ERROR_MEMORY, 0, "out of memory");
     }
     snprintf(auth_header, auth_len, "Authorization: Bearer %s", api_token);
 
@@ -581,6 +616,7 @@ static newcoze_error_t make_http_sse_request(
 
     struct sse_state st;
     memset(&st, 0, sizeof(st));
+    st.curl = curl;
     st.cb = callback;
     st.user_data = user_data;
 
@@ -603,11 +639,13 @@ static newcoze_error_t make_http_sse_request(
 
     newcoze_error_t ret = NEWCOZE_OK;
 
-    if (!st.stop && st.buf && st.len > 0) {
+    if (st.oom) {
+        ret = NEWCOZE_ERROR_MEMORY;
+    } else if (!st.stop && st.buf && st.len > 0) {
         newcoze_error_t json_err = detect_json_error_body(st.buf, newcoze_resp, http_status);
         if (json_err != NEWCOZE_OK) {
             ret = json_err;
-        } else if (res == CURLE_OK && http_status >= 200 && http_status < 300 && buffer_has_non_ws(st.buf, st.len)) {
+        } else if (res == CURLE_OK && is_http_success(http_status) && buffer_has_non_ws(st.buf, st.len)) {
             dispatch_sse_block(&st, st.buf);
         }
     }
@@ -616,7 +654,7 @@ static newcoze_error_t make_http_sse_request(
         ret = NEWCOZE_ERR_STREAM_FAILED;
     } else if (ret == NEWCOZE_OK && res != CURLE_OK) {
         ret = NEWCOZE_ERROR_NETWORK;
-    } else if (ret == NEWCOZE_OK && (http_status < 200 || http_status >= 300)) {
+    } else if (ret == NEWCOZE_OK && !is_http_success(http_status)) {
         ret = NEWCOZE_ERROR_API;
     }
 
@@ -625,6 +663,10 @@ static newcoze_error_t make_http_sse_request(
     free(url);
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
+
+    if (ret == NEWCOZE_ERROR_MEMORY) {
+        return fail_stream_resp(newcoze_resp, ret, 0, "out of memory");
+    }
 
     if (ret == NEWCOZE_ERR_STREAM_FAILED) {
         newcoze_error_t out_err = fail_stream_resp(newcoze_resp, ret, st.biz_code != 0 ? st.biz_code : (int)NEWCOZE_ERR_STREAM_FAILED, st.err_msg);
@@ -650,15 +692,16 @@ static newcoze_error_t make_http_sse_request(
 }
 
 static newcoze_error_t parse_generic_json_response(const char *raw, newcoze_json_response_t *resp, long http_status) {
+    int http_err = !is_http_success(http_status);
     cJSON *root = cJSON_Parse(raw ? raw : "");
     if (!root) {
         char msgbuf[512];
-        if (http_status >= 400) {
+        if (http_err) {
             snprintf(msgbuf, sizeof(msgbuf), "HTTP %ld: non-JSON error response", http_status);
         } else {
             snprintf(msgbuf, sizeof(msgbuf), "invalid JSON response");
         }
-        fail_json_resp(resp, NEWCOZE_ERROR_API, http_status >= 400 ? (int)http_status : 0, msgbuf);
+        fail_json_resp(resp, NEWCOZE_ERROR_API, http_err ? (int)http_status : 0, msgbuf);
         return NEWCOZE_ERROR_API;
     }
     cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
@@ -673,7 +716,7 @@ static newcoze_error_t parse_generic_json_response(const char *raw, newcoze_json
     } else if (cJSON_IsNumber(err_code)) {
         code_val = err_code->valueint;
     }
-    if (code_val == 0 && http_status >= 400) code_val = (int)http_status;
+    if (code_val == 0 && http_err) code_val = (int)http_status;
 
     const char *msg_str = "";
     if (cJSON_IsString(msg) && msg->valuestring) {
@@ -693,22 +736,23 @@ static newcoze_error_t parse_generic_json_response(const char *raw, newcoze_json
     cJSON_Delete(root);
     sync_json_code_msg(resp);
 
-    newcoze_error_t err = (code_val == 0 && http_status < 400) ? NEWCOZE_OK : NEWCOZE_ERROR_API;
+    newcoze_error_t err = (code_val == 0 && !http_err) ? NEWCOZE_OK : NEWCOZE_ERROR_API;
     if (err != NEWCOZE_OK) set_last_error(resp->msg);
     else set_last_error("");
     return err;
 }
 
 static newcoze_error_t parse_run_response(const char *raw, newcoze_workflows_runs_create_response_t *resp, long http_status) {
+    int http_err = !is_http_success(http_status);
     cJSON *root = cJSON_Parse(raw ? raw : "");
     if (!root) {
         char msgbuf[512];
-        if (http_status >= 400) {
+        if (http_err) {
             snprintf(msgbuf, sizeof(msgbuf), "HTTP %ld: non-JSON error response", http_status);
         } else {
             snprintf(msgbuf, sizeof(msgbuf), "invalid JSON response");
         }
-        fail_run_resp(resp, NEWCOZE_ERROR_API, http_status >= 400 ? (int)http_status : 0, msgbuf);
+        fail_run_resp(resp, NEWCOZE_ERROR_API, http_err ? (int)http_status : 0, msgbuf);
         return NEWCOZE_ERROR_API;
     }
 
@@ -721,7 +765,7 @@ static newcoze_error_t parse_run_response(const char *raw, newcoze_workflows_run
     cJSON *interrupt = cJSON_GetObjectItemCaseSensitive(root, "interrupt_data");
 
     resp->code = cJSON_IsNumber(code) ? code->valueint : 0;
-    if (resp->code == 0 && http_status >= 400) resp->code = (int)http_status;
+    if (resp->code == 0 && http_err) resp->code = (int)http_status;
     resp->msg = newcoze_strdup(cJSON_IsString(msg) && msg->valuestring ? msg->valuestring : "");
     if (cJSON_IsString(data)) resp->data = newcoze_strdup(data->valuestring);
     if (cJSON_IsString(execute_id)) resp->execute_id = newcoze_strdup(execute_id->valuestring);
@@ -747,7 +791,7 @@ static newcoze_error_t parse_run_response(const char *raw, newcoze_workflows_run
     extract_detail_logid(root, &resp->response);
     set_hdr_code_msg(&resp->response, resp->code, resp->msg);
     cJSON_Delete(root);
-    newcoze_error_t err = (resp->code == 0 && http_status < 400) ? NEWCOZE_OK : NEWCOZE_ERROR_API;
+    newcoze_error_t err = (resp->code == 0 && !http_err) ? NEWCOZE_OK : NEWCOZE_ERROR_API;
     set_last_error(err == NEWCOZE_OK ? "" : (resp->msg ? resp->msg : ""));
     return err;
 }
@@ -779,8 +823,9 @@ newcoze_error_t newcoze_workflows_list(
         return fail_json_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400,
                               !req ? "req must not be NULL" : "resp must not be NULL");
     }
-    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token);
-    if (berr != NEWCOZE_OK) return fail_json_resp(resp, berr, 400, newcoze_last_error());
+    const char *auth_err = NULL;
+    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token, &auth_err);
+    if (berr != NEWCOZE_OK) return fail_json_resp(resp, berr, 400, auth_err);
 
     char path[1024];
     int page_num = req->page_num > 0 ? req->page_num : 1;
@@ -818,8 +863,9 @@ newcoze_error_t newcoze_workflows_retrieve(
         return fail_json_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400,
                               !req ? "req must not be NULL" : "resp must not be NULL");
     }
-    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token);
-    if (berr != NEWCOZE_OK) return fail_json_resp(resp, berr, 400, newcoze_last_error());
+    const char *auth_err = NULL;
+    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token, &auth_err);
+    if (berr != NEWCOZE_OK) return fail_json_resp(resp, berr, 400, auth_err);
     if (!req->workflow_id || req->workflow_id[0] == '\0') {
         return fail_json_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "workflow_id must not be NULL or empty");
     }
@@ -860,8 +906,9 @@ newcoze_error_t newcoze_workflows_runs_create(
         return fail_run_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400,
                              !req ? "req must not be NULL" : "resp must not be NULL");
     }
-    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token);
-    if (berr != NEWCOZE_OK) return fail_run_resp(resp, berr, 400, newcoze_last_error());
+    const char *auth_err = NULL;
+    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token, &auth_err);
+    if (berr != NEWCOZE_OK) return fail_run_resp(resp, berr, 400, auth_err);
     if (!req->workflow_id || req->workflow_id[0] == '\0') {
         return fail_run_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "workflow_id must not be NULL or empty");
     }
@@ -897,8 +944,9 @@ newcoze_error_t newcoze_workflows_runs_stream(
     newcoze_response_t *resp) {
     if (resp) memset(resp, 0, sizeof(*resp));
     if (!req) return fail_stream_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "req must not be NULL");
-    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token);
-    if (berr != NEWCOZE_OK) return fail_stream_resp(resp, berr, 400, newcoze_last_error());
+    const char *auth_err = NULL;
+    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token, &auth_err);
+    if (berr != NEWCOZE_OK) return fail_stream_resp(resp, berr, 400, auth_err);
     if (!req->workflow_id || req->workflow_id[0] == '\0') {
         return fail_stream_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "workflow_id must not be NULL or empty");
     }
@@ -929,8 +977,9 @@ newcoze_error_t newcoze_workflows_runs_resume(
         return fail_run_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400,
                              !req ? "req must not be NULL" : "resp must not be NULL");
     }
-    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token);
-    if (berr != NEWCOZE_OK) return fail_run_resp(resp, berr, 400, newcoze_last_error());
+    const char *auth_err = NULL;
+    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token, &auth_err);
+    if (berr != NEWCOZE_OK) return fail_run_resp(resp, berr, 400, auth_err);
     if (!req->workflow_id || req->workflow_id[0] == '\0') {
         return fail_run_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "workflow_id must not be NULL or empty");
     }
@@ -970,8 +1019,9 @@ newcoze_error_t newcoze_workflows_runs_stream_resume(
     newcoze_response_t *resp) {
     if (resp) memset(resp, 0, sizeof(*resp));
     if (!req) return fail_stream_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "req must not be NULL");
-    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token);
-    if (berr != NEWCOZE_OK) return fail_stream_resp(resp, berr, 400, newcoze_last_error());
+    const char *auth_err = NULL;
+    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token, &auth_err);
+    if (berr != NEWCOZE_OK) return fail_stream_resp(resp, berr, 400, auth_err);
     if (!req->workflow_id || req->workflow_id[0] == '\0') {
         return fail_stream_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "workflow_id must not be NULL or empty");
     }
@@ -1007,8 +1057,9 @@ newcoze_error_t newcoze_workflows_runs_history(
         return fail_json_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400,
                               !req ? "req must not be NULL" : "resp must not be NULL");
     }
-    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token);
-    if (berr != NEWCOZE_OK) return fail_json_resp(resp, berr, 400, newcoze_last_error());
+    const char *auth_err = NULL;
+    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token, &auth_err);
+    if (berr != NEWCOZE_OK) return fail_json_resp(resp, berr, 400, auth_err);
     if (!req->workflow_id || req->workflow_id[0] == '\0') {
         return fail_json_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "workflow_id must not be NULL or empty");
     }
@@ -1051,8 +1102,9 @@ newcoze_error_t newcoze_workflows_chat_stream(
     newcoze_response_t *resp) {
     if (resp) memset(resp, 0, sizeof(*resp));
     if (!req) return fail_stream_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "req must not be NULL");
-    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token);
-    if (berr != NEWCOZE_OK) return fail_stream_resp(resp, berr, 400, newcoze_last_error());
+    const char *auth_err = NULL;
+    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token, &auth_err);
+    if (berr != NEWCOZE_OK) return fail_stream_resp(resp, berr, 400, auth_err);
     if (!req->workflow_id || req->workflow_id[0] == '\0') {
         return fail_stream_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "workflow_id must not be NULL or empty");
     }
@@ -1101,8 +1153,9 @@ newcoze_error_t newcoze_workflows_chat_clear(
         return fail_clear_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400,
                                !req ? "req must not be NULL" : "resp must not be NULL");
     }
-    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token);
-    if (berr != NEWCOZE_OK) return fail_clear_resp(resp, berr, 400, newcoze_last_error());
+    const char *auth_err = NULL;
+    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token, &auth_err);
+    if (berr != NEWCOZE_OK) return fail_clear_resp(resp, berr, 400, auth_err);
     if (!req->conversation_id || req->conversation_id[0] == '\0') {
         return fail_clear_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "conversation_id must not be NULL or empty");
     }
@@ -1123,17 +1176,18 @@ newcoze_error_t newcoze_workflows_chat_clear(
                                resp->response.msg && resp->response.msg[0] ? resp->response.msg : newcoze_last_error());
     }
 
+    int http_err = !is_http_success(buf.http_status);
     cJSON *root = cJSON_Parse(buf.data ? buf.data : "");
     free(buf.data);
     if (!root) {
-        return fail_clear_resp(resp, NEWCOZE_ERROR_API, buf.http_status >= 400 ? (int)buf.http_status : 0, "invalid JSON response");
+        return fail_clear_resp(resp, NEWCOZE_ERROR_API, http_err ? (int)buf.http_status : 0, "invalid JSON response");
     }
 
     cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
     cJSON *msg = cJSON_GetObjectItemCaseSensitive(root, "msg");
     cJSON *data = cJSON_GetObjectItemCaseSensitive(root, "data");
     resp->code = cJSON_IsNumber(code) ? code->valueint : 0;
-    if (resp->code == 0 && buf.http_status >= 400) resp->code = (int)buf.http_status;
+    if (resp->code == 0 && http_err) resp->code = (int)buf.http_status;
     resp->msg = newcoze_strdup(cJSON_IsString(msg) && msg->valuestring ? msg->valuestring : "");
     if (cJSON_IsObject(data)) {
         cJSON *id = cJSON_GetObjectItemCaseSensitive(data, "id");
@@ -1146,7 +1200,7 @@ newcoze_error_t newcoze_workflows_chat_clear(
     extract_detail_logid(root, &resp->response);
     set_hdr_code_msg(&resp->response, resp->code, resp->msg);
     cJSON_Delete(root);
-    newcoze_error_t rerr = (resp->code == 0 && buf.http_status < 400) ? NEWCOZE_OK : NEWCOZE_ERROR_API;
+    newcoze_error_t rerr = (resp->code == 0 && !http_err) ? NEWCOZE_OK : NEWCOZE_ERROR_API;
     set_last_error(rerr == NEWCOZE_OK ? "" : (resp->msg ? resp->msg : ""));
     return rerr;
 }
@@ -1160,8 +1214,9 @@ newcoze_error_t newcoze_datasets_list(
         return fail_json_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400,
                               !req ? "req must not be NULL" : "resp must not be NULL");
     }
-    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token);
-    if (berr != NEWCOZE_OK) return fail_json_resp(resp, berr, 400, newcoze_last_error());
+    const char *auth_err = NULL;
+    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token, &auth_err);
+    if (berr != NEWCOZE_OK) return fail_json_resp(resp, berr, 400, auth_err);
 
     char path[1024];
     int page_num = req->page_num > 0 ? req->page_num : 1;
@@ -1197,8 +1252,9 @@ newcoze_error_t newcoze_datasets_retrieve(
         return fail_json_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400,
                               !req ? "req must not be NULL" : "resp must not be NULL");
     }
-    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token);
-    if (berr != NEWCOZE_OK) return fail_json_resp(resp, berr, 400, newcoze_last_error());
+    const char *auth_err = NULL;
+    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token, &auth_err);
+    if (berr != NEWCOZE_OK) return fail_json_resp(resp, berr, 400, auth_err);
     if (!req->knowledge_id || req->knowledge_id[0] == '\0') {
         return fail_json_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "knowledge_id must not be NULL or empty");
     }
@@ -1250,8 +1306,9 @@ newcoze_error_t newcoze_datasets_versions(
         return fail_json_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400,
                               !req ? "req must not be NULL" : "resp must not be NULL");
     }
-    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token);
-    if (berr != NEWCOZE_OK) return fail_json_resp(resp, berr, 400, newcoze_last_error());
+    const char *auth_err = NULL;
+    newcoze_error_t berr = check_base_auth(req->api_base, req->api_token, &auth_err);
+    if (berr != NEWCOZE_OK) return fail_json_resp(resp, berr, 400, auth_err);
     if (!req->dataset_id || req->dataset_id[0] == '\0') {
         return fail_json_resp(resp, NEWCOZE_ERROR_INVALID_PARAM, 400, "dataset_id must not be NULL or empty");
     }

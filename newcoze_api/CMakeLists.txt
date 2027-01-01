@@ -12,6 +12,7 @@ add_library(${PROJECT_NAME} STATIC
         include/newcoze.h
         src/newcoze.c
 )
+set_target_properties(${PROJECT_NAME} PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Add cJSON (guard target name so external consumers embedding via add_subdirectory do not collide)
 set(CJSON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../external/cJSON)
@@ -45,4 +46,7 @@ install(TARGETS ${PROJECT_NAME}
 
 install(DIRECTORY include/ DESTINATION include)
 
-add_subdirectory(examples)
+option(NEWCOZE_BUILD_EXAMPLES "Build examples" ON)
+if(NEWCOZE_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()
