@@ -42,6 +42,7 @@ target_link_libraries(${PROJECT_NAME}
 
 if(_NEWCOZE_OWN_CJSON)
     install(TARGETS ${PROJECT_NAME} cjson
+            EXPORT newcoze_apiTargets
             ARCHIVE DESTINATION lib
             LIBRARY DESTINATION lib
             RUNTIME DESTINATION bin
@@ -49,6 +50,7 @@ if(_NEWCOZE_OWN_CJSON)
     install(FILES ${CJSON_DIR}/cJSON.h DESTINATION include)
 else()
     install(TARGETS ${PROJECT_NAME}
+            EXPORT newcoze_apiTargets
             ARCHIVE DESTINATION lib
             LIBRARY DESTINATION lib
             RUNTIME DESTINATION bin
@@ -56,6 +58,11 @@ else()
 endif()
 
 install(DIRECTORY include/ DESTINATION include)
+install(EXPORT newcoze_apiTargets
+        FILE newcoze_apiConfig.cmake
+        NAMESPACE newcoze::
+        DESTINATION lib/cmake/newcoze_api
+)
 
 option(NEWCOZE_BUILD_EXAMPLES "Build examples" ON)
 if(NEWCOZE_BUILD_EXAMPLES)

@@ -2,6 +2,8 @@
 
 #include <ctype.h>
 #include <curl/curl.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -251,19 +253,77 @@ static size_t header_cb(char *buffer, size_t size, size_t nitems, void *userdata
     return total;
 }
 
+static int parse_json_int_item(const cJSON *item, int *out_val) {
+    if (!item || !out_val) return 0;
+    if (cJSON_IsNumber(item)) {
+        *out_val = item->valueint;
+        return 1;
+    }
+    if (cJSON_IsString(item) && item->valuestring) {
+        const char *s = item->valuestring;
+        while (*s && isspace((unsigned char)*s)) s++;
+        if (*s == '\0') return 0;
+        errno = 0;
+        char *end = NULL;
+        long val = strtol(s, &end, 10);
+        if (end == s || errno == ERANGE || val < INT_MIN || val > INT_MAX) {
+            return 0;
+        }
+        while (*end && isspace((unsigned char)*end)) end++;
+        if (*end != '\0') return 0;
+        *out_val = (int)val;
+        return 1;
+    }
+    return 0;
+}
+
+static void extract_json_code_msg(cJSON *root, int *out_code, const char **out_msg) {
+    int code = 0;
+    const char *msg = "";
+    if (cJSON_IsObject(root)) {
+        int has_code = parse_json_int_item(cJSON_GetObjectItemCaseSensitive(root, "code"), &code);
+        if (!has_code || code == 0) {
+            int alt = 0;
+            if (parse_json_int_item(cJSON_GetObjectItemCaseSensitive(root, "error_code"), &alt) &&
+                (alt != 0 || !has_code)) {
+                code = alt;
+            }
+        }
+        static const char *const msg_keys[] = {"msg", "error_msg", "error_message", "message"};
+        for (size_t i = 0; i < sizeof(msg_keys) / sizeof(msg_keys[0]); i++) {
+            cJSON *m = cJSON_GetObjectItemCaseSensitive(root, msg_keys[i]);
+            if (cJSON_IsString(m) && m->valuestring && m->valuestring[0] != '\0') {
+                msg = m->valuestring;
+                break;
+            }
+        }
+    }
+    if (out_code) *out_code = code;
+    if (out_msg) *out_msg = msg;
+}
+
 static void extract_detail_logid(cJSON *root, newcoze_response_t *hdr) {
     if (!root || !hdr) return;
     cJSON *detail = cJSON_GetObjectItemCaseSensitive(root, "detail");
-    if (!cJSON_IsObject(detail)) return;
-    cJSON *logid = cJSON_GetObjectItemCaseSensitive(detail, "logid");
-    if (cJSON_IsString(logid) && logid->valuestring) {
-        set_logid_if_empty(hdr, logid->valuestring);
+    if (cJSON_IsObject(detail)) {
+        cJSON *logid = cJSON_GetObjectItemCaseSensitive(detail, "logid");
+        if (cJSON_IsString(logid) && logid->valuestring) {
+            set_logid_if_empty(hdr, logid->valuestring);
+        }
+    }
+    cJSON *top_logid = cJSON_GetObjectItemCaseSensitive(root, "logid");
+    if (cJSON_IsString(top_logid) && top_logid->valuestring) {
+        set_logid_if_empty(hdr, top_logid->valuestring);
     }
 }
 
 static newcoze_error_t detect_json_error_body(const char *body, newcoze_response_t *resp, long http_status) {
     int http_err = !is_http_success(http_status);
+    int fallback_http_code = (http_status > 0) ? (int)http_status : (int)NEWCOZE_ERROR_API;
     if (!body) {
+        if (http_err) {
+            fail_stream_resp(resp, NEWCOZE_ERROR_API, fallback_http_code, "http error");
+        }
         return http_err ? NEWCOZE_ERROR_API : NEWCOZE_OK;
     }
     const char *p = body;
@@ -275,29 +335,30 @@ static newcoze_error_t detect_json_error_body(const char *body, newcoze_response
             if (n > sizeof(snippet) - 1) n = sizeof(snippet) - 1;
             memcpy(snippet, body, n);
             snippet[n] = '\0';
-            fail_stream_resp(resp, NEWCOZE_ERROR_API, (int)http_status, snippet[0] ? snippet : "http error");
+            fail_stream_resp(resp, NEWCOZE_ERROR_API, fallback_http_code, snippet[0] ? snippet : "http error");
         }
         return http_err ? NEWCOZE_ERROR_API : NEWCOZE_OK;
     }
     cJSON *root = cJSON_Parse(body);
     if (!root) {
         if (http_err) {
-            fail_stream_resp(resp, NEWCOZE_ERROR_API, (int)http_status, "invalid JSON error body");
+            fail_stream_resp(resp, NEWCOZE_ERROR_API, fallback_http_code, "invalid JSON error body");
             return NEWCOZE_ERROR_API;
         }
         return NEWCOZE_OK;
     }
-    cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
-    cJSON *msg = cJSON_GetObjectItemCaseSensitive(root, "msg");
-    int code_value = cJSON_IsNumber(code) ? code->valueint : (http_err ? (int)http_status : 0);
-    if (code_value == 0 && http_err) code_value = (int)http_status;
+    int code_value = 0;
+    const char *msg_str = "";
+    extract_json_code_msg(root, &code_value, &msg_str);
+    if (code_value == 0 && http_err) code_value = fallback_http_code;
     if (resp) {
-        set_hdr_code_msg(resp, code_value, cJSON_IsString(msg) ? msg->valuestring : (code_value != 0 ? "request failed" : ""));
+        const char *final_msg = (msg_str && msg_str[0]) ? msg_str : (code_value != 0 ? "request failed" : "");
+        set_hdr_code_msg(resp, code_value, final_msg);
         extract_detail_logid(root, resp);
     }
     cJSON_Delete(root);
     if (code_value != 0 || http_err) {
-        set_last_error(resp && resp->msg ? resp->msg : "http error");
+        set_last_error(resp && resp->msg && resp->msg[0] ? resp->msg : "http error");
         return NEWCOZE_ERROR_API;
     }
     return NEWCOZE_OK;
@@ -481,17 +542,22 @@ static int dispatch_sse_block(struct sse_state *st, char *block) {
         if (data && data[0] != '\0') {
             cJSON *root = cJSON_Parse(data);
             if (root) {
-                cJSON *ec = cJSON_GetObjectItemCaseSensitive(root, "error_code");
-                if (!cJSON_IsNumber(ec)) ec = cJSON_GetObjectItemCaseSensitive(root, "code");
-                if (cJSON_IsNumber(ec)) biz = ec->valueint;
-                cJSON *em = cJSON_GetObjectItemCaseSensitive(root, "error_message");
-                if (!cJSON_IsString(em)) em = cJSON_GetObjectItemCaseSensitive(root, "msg");
-                if (cJSON_IsString(em) && em->valuestring) {
-                    snprintf(emsg, sizeof(emsg), "%s", em->valuestring);
+                const char *em = "";
+                extract_json_code_msg(root, &biz, &em);
+                if (em && em[0] != '\0') {
+                    snprintf(emsg, sizeof(emsg), "%s", em);
                 }
                 cJSON *lg = cJSON_GetObjectItemCaseSensitive(root, "logid");
-                if (cJSON_IsString(lg) && lg->valuestring) {
+                if (cJSON_IsString(lg) && lg->valuestring && lg->valuestring[0] != '\0') {
                     snprintf(st->err_logid, sizeof(st->err_logid), "%s", lg->valuestring);
+                } else {
+                    cJSON *detail = cJSON_GetObjectItemCaseSensitive(root, "detail");
+                    if (cJSON_IsObject(detail)) {
+                        cJSON *dlg = cJSON_GetObjectItemCaseSensitive(detail, "logid");
+                        if (cJSON_IsString(dlg) && dlg->valuestring && dlg->valuestring[0] != '\0') {
+                            snprintf(st->err_logid, sizeof(st->err_logid), "%s", dlg->valuestring);
+                        }
+                    }
                 }
                 cJSON_Delete(root);
             } else {
@@ -679,13 +745,17 @@ static newcoze_error_t make_http_sse_request(
         return fail_stream_resp(newcoze_resp, ret, net_code, curl_easy_strerror(res));
     }
     if (ret == NEWCOZE_ERROR_API) {
+        int api_code = (newcoze_resp && newcoze_resp->code != 0)
+                           ? newcoze_resp->code
+                           : (http_status > 0 ? (int)http_status : (int)NEWCOZE_ERROR_API);
         if (newcoze_resp && newcoze_resp->msg && newcoze_resp->msg[0]) {
+            if (newcoze_resp->code == 0) newcoze_resp->code = api_code;
             set_last_error(newcoze_resp->msg);
             return ret;
         }
         char m[128];
         snprintf(m, sizeof(m), "HTTP request failed with status %ld", http_status);
-        return fail_stream_resp(newcoze_resp, ret, newcoze_resp && newcoze_resp->code != 0 ? newcoze_resp->code : (int)http_status, m);
+        return fail_stream_resp(newcoze_resp, ret, api_code, m);
     }
     set_last_error("");
     return NEWCOZE_OK;
@@ -693,6 +763,7 @@ static newcoze_error_t make_http_sse_request(
 
 static newcoze_error_t parse_generic_json_response(const char *raw, newcoze_json_response_t *resp, long http_status) {
     int http_err = !is_http_success(http_status);
+    int fallback_http_code = (http_status > 0) ? (int)http_status : (int)NEWCOZE_ERROR_API;
     cJSON *root = cJSON_Parse(raw ? raw : "");
     if (!root) {
         char msgbuf[512];
@@ -701,29 +772,15 @@ static newcoze_error_t parse_generic_json_response(const char *raw, newcoze_json
         } else {
             snprintf(msgbuf, sizeof(msgbuf), "invalid JSON response");
         }
-        fail_json_resp(resp, NEWCOZE_ERROR_API, http_err ? (int)http_status : (int)NEWCOZE_ERROR_API, msgbuf);
+        fail_json_resp(resp, NEWCOZE_ERROR_API, http_err ? fallback_http_code : (int)NEWCOZE_ERROR_API, msgbuf);
         return NEWCOZE_ERROR_API;
     }
-    cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
-    cJSON *msg = cJSON_GetObjectItemCaseSensitive(root, "msg");
-    cJSON *err_code = cJSON_GetObjectItemCaseSensitive(root, "error_code");
-    cJSON *err_msg = cJSON_GetObjectItemCaseSensitive(root, "error_msg");
     cJSON *data = cJSON_GetObjectItemCaseSensitive(root, "data");
 
     int code_val = 0;
-    if (cJSON_IsNumber(code)) {
-        code_val = code->valueint;
-    } else if (cJSON_IsNumber(err_code)) {
-        code_val = err_code->valueint;
-    }
-    if (code_val == 0 && http_err) code_val = (int)http_status;
-
     const char *msg_str = "";
-    if (cJSON_IsString(msg) && msg->valuestring) {
-        msg_str = msg->valuestring;
-    } else if (cJSON_IsString(err_msg) && err_msg->valuestring) {
-        msg_str = err_msg->valuestring;
-    }
+    extract_json_code_msg(root, &code_val, &msg_str);
+    if (code_val == 0 && http_err) code_val = fallback_http_code;
 
     resp->code = code_val;
     replace_str(&resp->msg, msg_str);
@@ -744,6 +801,7 @@ static newcoze_error_t parse_generic_json_response(const char *raw, newcoze_json
 
 static newcoze_error_t parse_run_response(const char *raw, newcoze_workflows_runs_create_response_t *resp, long http_status) {
     int http_err = !is_http_success(http_status);
+    int fallback_http_code = (http_status > 0) ? (int)http_status : (int)NEWCOZE_ERROR_API;
     cJSON *root = cJSON_Parse(raw ? raw : "");
     if (!root) {
         char msgbuf[512];
@@ -752,21 +810,23 @@ static newcoze_error_t parse_run_response(const char *raw, newcoze_workflows_run
         } else {
             snprintf(msgbuf, sizeof(msgbuf), "invalid JSON response");
         }
-        fail_run_resp(resp, NEWCOZE_ERROR_API, http_err ? (int)http_status : (int)NEWCOZE_ERROR_API, msgbuf);
+        fail_run_resp(resp, NEWCOZE_ERROR_API, http_err ? fallback_http_code : (int)NEWCOZE_ERROR_API, msgbuf);
         return NEWCOZE_ERROR_API;
     }
 
-    cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
-    cJSON *msg = cJSON_GetObjectItemCaseSensitive(root, "msg");
     cJSON *data = cJSON_GetObjectItemCaseSensitive(root, "data");
     cJSON *execute_id = cJSON_GetObjectItemCaseSensitive(root, "execute_id");
     cJSON *debug_url = cJSON_GetObjectItemCaseSensitive(root, "debug_url");
     cJSON *usage = cJSON_GetObjectItemCaseSensitive(root, "usage");
     cJSON *interrupt = cJSON_GetObjectItemCaseSensitive(root, "interrupt_data");
 
-    resp->code = cJSON_IsNumber(code) ? code->valueint : 0;
-    if (resp->code == 0 && http_err) resp->code = (int)http_status;
-    resp->msg = newcoze_strdup(cJSON_IsString(msg) && msg->valuestring ? msg->valuestring : "");
+    int code_val = 0;
+    const char *msg_str = "";
+    extract_json_code_msg(root, &code_val, &msg_str);
+    if (code_val == 0 && http_err) code_val = fallback_http_code;
+
+    resp->code = code_val;
+    replace_str(&resp->msg, msg_str);
     if (cJSON_IsString(data)) resp->data = newcoze_strdup(data->valuestring);
     if (cJSON_IsString(execute_id)) resp->execute_id = newcoze_strdup(execute_id->valuestring);
     if (cJSON_IsString(debug_url)) resp->debug_url = newcoze_strdup(debug_url->valuestring);
@@ -1177,18 +1237,20 @@ newcoze_error_t newcoze_workflows_chat_clear(
     }
 
     int http_err = !is_http_success(buf.http_status);
+    int fallback_http_code = (buf.http_status > 0) ? (int)buf.http_status : (int)NEWCOZE_ERROR_API;
     cJSON *root = cJSON_Parse(buf.data ? buf.data : "");
     free(buf.data);
     if (!root) {
-        return fail_clear_resp(resp, NEWCOZE_ERROR_API, http_err ? (int)buf.http_status : (int)NEWCOZE_ERROR_API, "invalid JSON response");
+        return fail_clear_resp(resp, NEWCOZE_ERROR_API, http_err ? fallback_http_code : (int)NEWCOZE_ERROR_API, "invalid JSON response");
     }
 
-    cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
-    cJSON *msg = cJSON_GetObjectItemCaseSensitive(root, "msg");
     cJSON *data = cJSON_GetObjectItemCaseSensitive(root, "data");
-    resp->code = cJSON_IsNumber(code) ? code->valueint : 0;
-    if (resp->code == 0 && http_err) resp->code = (int)buf.http_status;
-    resp->msg = newcoze_strdup(cJSON_IsString(msg) && msg->valuestring ? msg->valuestring : "");
+    int code_val = 0;
+    const char *msg_str = "";
+    extract_json_code_msg(root, &code_val, &msg_str);
+    if (code_val == 0 && http_err) code_val = fallback_http_code;
+    resp->code = code_val;
+    replace_str(&resp->msg, msg_str);
     if (cJSON_IsObject(data)) {
         cJSON *id = cJSON_GetObjectItemCaseSensitive(data, "id");
         cJSON *cid = cJSON_GetObjectItemCaseSensitive(data, "conversation_id");
